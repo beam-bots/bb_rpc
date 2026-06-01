@@ -16,7 +16,8 @@ defmodule BB.RPC.RustInteropTest do
   @moduletag :capture_log
   @moduletag timeout: 180_000
 
-  alias BB.RPC.Acceptor
+  alias BB.RPC.{Acceptor, Call, Connection}
+  alias BB.RPC.Transport.Tcp
 
   @rust_dir Path.expand("../../../rust", __DIR__)
 
@@ -37,6 +38,27 @@ defmodule BB.RPC.RustInteropTest do
     assert output =~ "partial seq=1 value=2"
     assert output =~ "partial seq=2 value=3"
     assert output =~ "closed"
+  end
+
+  test "the Elixir client calls a method the Rust peer serves" do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, packet: :raw, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listen)
+
+    rust = Task.async(fn -> run_rust("tcp_serve", port) end)
+
+    # Adopt the Rust peer's connection into a real Connection and call it.
+    {:ok, socket} = :gen_tcp.accept(listen, 120_000)
+    {:ok, conn} = Connection.start_link(transport: {Tcp, socket: socket})
+    :ok = :gen_tcp.controlling_process(socket, conn)
+    :ok = Connection.activate(conn)
+
+    {:ok, call} = Connection.call(conn, "add", [2, 3])
+    assert {:ok, 5} = Call.await(call)
+
+    # Hang up so the Rust server's serve loop ends.
+    :ok = :gen_statem.stop(conn)
+    {_output, status} = Task.await(rust, 60_000)
+    assert status == 0
   end
 
   defp start_acceptor do

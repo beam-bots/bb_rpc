@@ -145,6 +145,17 @@ pub fn encode_into(msg: &Message, out: &mut [u8]) -> Result<usize, crate::Overfl
     Ok(enc.writer().pos)
 }
 
+/// Encode any CBOR value into `out`, returning the written slice. Handlers use
+/// this to build a result/params without an allocator.
+pub fn encode<T: minicbor::Encode<()>>(value: T, out: &mut [u8]) -> Result<&[u8], crate::Overflow> {
+    let n = {
+        let mut enc = Encoder::new(SliceWriter { buf: out, pos: 0 });
+        enc.encode(value).map_err(|_| crate::Overflow)?;
+        enc.writer().pos
+    };
+    Ok(&out[..n])
+}
+
 struct SliceWriter<'a> {
     buf: &'a mut [u8],
     pos: usize,
