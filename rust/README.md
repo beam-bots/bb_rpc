@@ -1,0 +1,99 @@
+<!--
+SPDX-FileCopyrightText: 2026 James Harton
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# bb-rpc (Rust, spike)
+
+A Rust client for the Beam Bots RPC protocol ([proposal 0020](https://github.com/beam-bots/proposals/pull/27)).
+
+One `#![no_std]` codebase that runs on a normal Linux host **and** on embedded
+targets (Embassy and friends). The trick is the I/O seam: the client is generic
+over [`embedded-io-async`]'s `Read`/`Write` traits, so it doesn't care what's
+underneath.
+
+- **std / Linux** — wrap a `tokio` socket (or serial port, or TLS stream) with
+  [`embedded-io-adapters`].
+- **embedded / Embassy** — `embassy`'s UART, `embassy-net` TCP and
+  `embedded-tls` implement those traits natively.
+
+CBOR is [`minicbor`] (no_std, no allocator needed for the envelope). CRC-32 is
+the standard ISO-HDLC variant, so framing is **byte-compatible with the Elixir
+`bb_rpc`** (the golden vectors in `src/codec.rs` and `src/framing.rs` are shared).
+
+## Layout
+
+| Module | What |
+|---|---|
+| `codec` | the six opcodes as CBOR arrays; `params`/`result`/`data` are opaque CBOR slices |
+| `framing` | `Framing` trait + `LengthPrefix` (TCP/TLS) and `Cobs` (UART, intrinsic CRC-32) |
+| `client` | `Client<IO, F, const N>` — `call` / `cancel`, fixed `N`-byte buffers, no alloc |
+
+## Transports
+
+`Client<IO, F>` works over anything that is `embedded_io_async::Read + Write`.
+
+```rust,ignore
+use bb_rpc::{Client, LengthPrefix, Cobs};
+use embedded_io_adapters::tokio_1::FromTokio;
+
+// TCP (std): tokio socket -> adapter
+let io = FromTokio::new(tokio::net::TcpStream::connect("gcs.local:4840").await?);
+let mut client = Client::<_, LengthPrefix>::new(io);
+
+// UART (std): tokio-serial -> adapter, COBS+CRC framing
+let port = tokio_serial::new("/dev/ttyACM0", 115_200).open_native_async()?;
+let mut client = Client::<_, Cobs>::new(FromTokio::new(port));
+
+// TLS (std): tokio-rustls stream -> adapter, length-prefix framing
+let io = FromTokio::new(tls_stream);
+let mut client = Client::<_, LengthPrefix>::new(io);
+```
+
+On Embassy the transport types implement the traits directly — no adapter:
+
+```rust,ignore
+// embassy-net TCP
+let mut client = Client::<_, LengthPrefix>::new(tcp_socket);
+// embassy UART (BufferedUart)
+let mut client = Client::<_, Cobs>::new(uart);
+// embedded-tls over an embassy socket
+let mut client = Client::<_, LengthPrefix>::new(tls_connection);
+```
+
+## Calling
+
+```rust,ignore
+let mut params = Vec::new();
+bb_rpc::minicbor::Encoder::new(&mut params).array(1)?.array(2)?.str("motion")?.str("max_speed")?;
+
+match client.call("param.get", &params).await? {
+    bb_rpc::Message::Ok { result, .. }    => { /* decode result CBOR */ }
+    bb_rpc::Message::Error { code, .. }   => { /* JSON-RPC-style code */ }
+    _ => {}
+}
+```
+
+## Building
+
+```sh
+cargo test                                               # host: codec, framing, TCP loopback
+cargo build --example tcp_client                         # std example
+cargo build --no-default-features --target thumbv7em-none-eabihf   # no_std / embedded
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+## Scope (spike)
+
+Built: codec, framing (length-prefix + COBS/CRC32), the transport seam, and a
+`Client` with unary `call` + `cancel`, verified on host (incl. a real TCP
+round-trip) and compiled `no_std` for `thumbv7em-none-eabihf`.
+
+Not yet: streaming partials on the client (only terminal `ok`/`error` is
+surfaced today), the typed-payload/atom tags, `$.hello`, and a built Embassy
+firmware example (the wiring above is the integration point).
+
+[`embedded-io-async`]: https://docs.rs/embedded-io-async
+[`embedded-io-adapters`]: https://docs.rs/embedded-io-adapters
+[`minicbor`]: https://docs.rs/minicbor

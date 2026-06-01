@@ -1,0 +1,20 @@
+[package]
+name = "bb-rpc"
+version = "0.1.0"
+edition = "2024"
+description = "Beam Bots RPC client — no_std core, runs on std (Linux) and embedded (Embassy)."
+license = "Apache-2.0"
+
+[features]
+default = ["std"]
+std = ["alloc", "minicbor/std", "embedded-io-async/std"]
+alloc = ["minicbor/alloc"]
+
+[dependencies]
+crc = "3.4.0"
+embedded-io-async = { version = "0.7.0", default-features = false }
+minicbor = { version = "2.2.2", default-features = false, features = ["derive"] }
+
+[dev-dependencies]
+embedded-io-adapters = { version = "0.7.0", features = ["tokio-1"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "net", "macros", "io-util"] }
