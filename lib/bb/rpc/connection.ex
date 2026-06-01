@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: 2026 James Harton
+#
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BB.RPC.Connection do
+  @moduledoc """
+  A symmetric RPC connection over one transport.
+
+  The connection is a `:gen_statem` that owns the transport, the inbound framer
+  buffer, the map of served methods, and the outgoing-id counter. It holds **no**
+  per-call state: every call — inbound or outbound — is its own process, found
+  via `BB.RPC.Registry`.
+
+  - Outbound: `call/4` starts a `BB.RPC.Call` process (registered `{conn, :out, id}`)
+    and returns its handle; the connection routes `ok`/`error`/`partial` to it.
+  - Inbound: a `call` whose method is served starts a `BB.RPC.Call.Server` process
+    (registered `{conn, :in, id}`); `cancel` is routed to it. An unserved method
+    is answered `error -32601`.
+
+  Both ends may issue and serve calls over the same connection (per-originator id
+  space via the two registry namespaces), so a peer that passes no `:handlers`
+  is call-only and `-32601`s everything inbound.
+
+  Frames to write arrive as `{:bb_rpc_send, message}` messages (from the call
+  processes); the connection is the sole writer.
+  """
+
+  @behaviour :gen_statem
+
+  alias BB.RPC.{Call, Codec}
+
+  @method_not_found -32_601
+
+  @doc """
+  Start a connection.
+
+  Options: `:transport` — `{module, transport_opts}`; `:handlers` — list of
+  `BB.RPC.Call.Handler` modules to serve; `:name` — optional registered name.
+  """
+  @spec start_link(keyword()) :: :gen_statem.start_ret()
+  def start_link(opts) do
+    case Keyword.pop(opts, :name) do
+      {nil, opts} -> :gen_statem.start_link(__MODULE__, opts, [])
+      {name, opts} -> :gen_statem.start_link({:local, name}, __MODULE__, opts, [])
+    end
+  end
+
+  @doc """
+  Issue a call to the peer and return a `BB.RPC.Call` handle.
+
+  Does not block. `:into` sets the subscriber for partials and the terminal
+  (default: the calling process). Use `BB.RPC.Call.await/2` for a unary result.
+  """
+  @spec call(:gen_statem.server_ref(), String.t(), [term()], keyword()) ::
+          DynamicSupervisor.on_start_child()
+  def call(conn, method, params, opts \\ []) when is_binary(method) and is_list(params) do
+    Call.start(
+      connection: GenServer.whereis(conn),
+      method: method,
+      params: params,
+      subscriber: Keyword.get(opts, :into, self())
+    )
+  end
+
+  @impl :gen_statem
+  def callback_mode, do: :handle_event_function
+
+  @impl :gen_statem
+  def init(opts) do
+    {transport_mod, transport_opts} = Keyword.fetch!(opts, :transport)
+    handlers = Map.new(Keyword.get(opts, :handlers, []), &{&1.method(), &1})
+
+    case transport_mod.connect(transport_opts) do
+      {:ok, transport} ->
+        {:ok, :connected,
+         %{
+           transport_mod: transport_mod,
+           transport: transport,
+           framing: transport_mod.framing(),
+           buffer: <<>>,
+           handlers: handlers,
+           next_id: 0
+         }}
+
+      {:error, reason} ->
+        {:stop, reason}
+    end
+  end
+
+  @impl :gen_statem
+  def handle_event({:call, from}, :allocate_id, :connected, data) do
+    {:keep_state, %{data | next_id: data.next_id + 1}, [{:reply, from, data.next_id}]}
+  end
+
+  def handle_event(:info, {:bb_rpc_send, message}, :connected, data) do
+    data.transport_mod.write(data.transport, data.framing.encode(Codec.encode(message)))
+    :keep_state_and_data
+  end
+
+  def handle_event(:info, message, :connected, data) do
+    case data.transport_mod.handle_message(data.transport, message) do
+      {:bytes, bytes} -> {:keep_state, ingest(bytes, data)}
+      {:closed, reason} -> {:stop, {:shutdown, reason}, data}
+      :ignore -> :keep_state_and_data
+    end
+  end
+
+  @impl :gen_statem
+  def terminate(_reason, _state, data), do: data.transport_mod.close(data.transport)
+
+  defp ingest(bytes, data) do
+    {frames, rest} = data.framing.decode(data.buffer <> bytes)
+    Enum.each(frames, &dispatch(&1, data))
+    %{data | buffer: rest}
+  end
+
+  defp dispatch(frame, data) do
+    case Codec.decode(frame) do
+      {:ok, message, _rest} -> route(message, data)
+      {:error, _reason} -> :ok
+    end
+  end
+
+  defp route({:call, id, method, params}, data) do
+    case Map.fetch(data.handlers, method) do
+      {:ok, module} ->
+        DynamicSupervisor.start_child(
+          BB.RPC.CallSupervisor,
+          {Call.Server,
+           connection: self(), id: id, module: module, command: method, params: params}
+        )
+
+      :error ->
+        send(self(), {:bb_rpc_send, {:error, id, {@method_not_found, "method not found", nil}}})
+    end
+  end
+
+  defp route({:cancel, id}, _data) do
+    case Registry.lookup(BB.RPC.Registry, {self(), :in, id}) do
+      [{pid, _}] -> Call.Server.cancel(pid)
+      [] -> :ok
+    end
+  end
+
+  defp route({:notification, _method, _params}, _data), do: :ok
+
+  defp route(response, _data) when elem(response, 0) in [:ok, :error, :partial] do
+    id = elem(response, 1)
+
+    case Registry.lookup(BB.RPC.Registry, {self(), :out, id}) do
+      [{pid, _}] -> send(pid, {:bb_rpc_response, response})
+      [] -> :ok
+    end
+  end
+end
