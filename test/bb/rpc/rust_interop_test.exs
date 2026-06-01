@@ -61,6 +61,37 @@ defmodule BB.RPC.RustInteropTest do
     assert status == 0
   end
 
+  test "duplex: the Rust peer subscribes to Elixir and serves Elixir's calls at once" do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, packet: :raw, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listen)
+
+    rust = Task.async(fn -> run_rust("tcp_duplex", port) end)
+
+    {:ok, socket} = :gen_tcp.accept(listen, 120_000)
+
+    {:ok, conn} =
+      Connection.start_link(
+        transport: {Tcp, socket: socket},
+        handlers: [AcceptorHandlers.Subscribe]
+      )
+
+    :ok = :gen_tcp.controlling_process(socket, conn)
+    :ok = Connection.activate(conn)
+
+    # Elixir calls a method the Rust peer serves, while Rust is also receiving
+    # the subscription stream Elixir is pushing it — both over the one socket.
+    {:ok, call} = Connection.call(conn, "ping", [])
+    assert {:ok, "pong"} = Call.await(call)
+
+    # The Rust peer exits once it has both served the ping and seen the stream end.
+    {output, status} = Task.await(rust, 60_000)
+    assert status == 0, output
+    assert output =~ "message seq=0 value=1"
+    assert output =~ "message seq=1 value=2"
+    assert output =~ "message seq=2 value=3"
+    assert output =~ "subscription closed"
+  end
+
   defp start_acceptor do
     {:ok, acceptor} = Acceptor.start_link(handlers: AcceptorHandlers.all())
     {:ok, port} = Acceptor.port(acceptor)

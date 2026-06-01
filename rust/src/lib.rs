@@ -3,11 +3,13 @@
 
 pub mod client;
 pub mod codec;
+pub mod connection;
 pub mod framing;
 pub mod server;
 
 pub use client::Client;
 pub use codec::{Message, encode};
+pub use connection::{Connection, Peer};
 pub use framing::{Cobs, Framing, LengthPrefix};
 pub use server::{Handler, Outcome, Server};
 

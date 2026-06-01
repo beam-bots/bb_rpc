@@ -84,7 +84,7 @@ defmodule BB.RPC.Call do
     %{connection: connection, method: method, params: params, subscriber: subscriber} =
       Map.new(opts)
 
-    id = :gen_statem.call(connection, :allocate_id)
+    id = BB.RPC.Connection.next_id(connection)
     {:ok, _} = Registry.register(BB.RPC.Registry, {connection, :out, id}, nil)
     monitor = Process.monitor(subscriber)
     send(connection, {:bb_rpc_send, {:call, id, method, params}})

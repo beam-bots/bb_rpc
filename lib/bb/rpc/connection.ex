@@ -71,6 +71,19 @@ defmodule BB.RPC.Connection do
   @spec activate(:gen_statem.server_ref()) :: :ok
   def activate(conn), do: :gen_statem.cast(conn, :activate)
 
+  @doc """
+  Allocate the next outgoing call id for `conn`.
+
+  Reads a per-connection atomic counter (registered by the connection), so a
+  caller never has to call back into the connection process — which would
+  deadlock when the connection is itself busy serving an inbound call.
+  """
+  @spec next_id(:gen_statem.server_ref()) :: non_neg_integer()
+  def next_id(conn) do
+    [{_pid, counter}] = Registry.lookup(BB.RPC.Registry, {conn, :ids})
+    :atomics.add_get(counter, 1, 1) - 1
+  end
+
   @impl :gen_statem
   def callback_mode, do: :handle_event_function
 
@@ -81,14 +94,15 @@ defmodule BB.RPC.Connection do
 
     case transport_mod.connect(transport_opts) do
       {:ok, transport} ->
+        {:ok, _} = Registry.register(BB.RPC.Registry, {self(), :ids}, :atomics.new(1, []))
+
         {:ok, :connected,
          %{
            transport_mod: transport_mod,
            transport: transport,
            framing: transport_mod.framing(),
            buffer: <<>>,
-           handlers: handlers,
-           next_id: 0
+           handlers: handlers
          }}
 
       {:error, reason} ->
@@ -97,10 +111,6 @@ defmodule BB.RPC.Connection do
   end
 
   @impl :gen_statem
-  def handle_event({:call, from}, :allocate_id, :connected, data) do
-    {:keep_state, %{data | next_id: data.next_id + 1}, [{:reply, from, data.next_id}]}
-  end
-
   def handle_event(:cast, :activate, :connected, data) do
     data.transport_mod.activate(data.transport)
     :keep_state_and_data
@@ -114,6 +124,7 @@ defmodule BB.RPC.Connection do
   def handle_event(:info, message, :connected, data) do
     case data.transport_mod.handle_message(data.transport, message) do
       {:bytes, bytes} -> {:keep_state, ingest(bytes, data)}
+      {:closed, :closed} -> {:stop, :normal, data}
       {:closed, reason} -> {:stop, {:shutdown, reason}, data}
       :ignore -> :keep_state_and_data
     end
