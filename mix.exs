@@ -36,7 +36,8 @@ defmodule BB.RPC.MixProject do
   defp deps do
     [
       {:bb, bb_dep("~> 0.20")},
-      {:cbor, "~> 1.0"}
+      {:cbor, "~> 1.0"},
+      {:circuits_uart, "~> 1.5", optional: true}
     ]
   end
 
