@@ -15,8 +15,11 @@ defmodule BB.RPC.Transport.Tcp do
 
   ## Options
 
-  - `:host` — hostname (string or charlist) or IP tuple. Required.
-  - `:port` — TCP port. Required.
+  - `:socket` — adopt an already-connected/accepted socket (used by
+    `BB.RPC.Acceptor`). Mutually exclusive with `:host`/`:port`; the socket is
+    not armed until `activate/1` (so an acceptor can transfer ownership first).
+  - `:host` — hostname (string or charlist) or IP tuple. Required for dialling.
+  - `:port` — TCP port. Required for dialling.
   - `:timeout` — connect timeout in milliseconds. Defaults to `5000`.
   """
 
@@ -27,18 +30,28 @@ defmodule BB.RPC.Transport.Tcp do
   @type t :: %__MODULE__{socket: :gen_tcp.socket()}
 
   @default_timeout 5_000
-  @socket_opts [:binary, active: :once, packet: :raw, nodelay: true]
+  @socket_opts [:binary, packet: :raw, nodelay: true]
 
   @impl BB.RPC.Transport
   def framing, do: BB.RPC.Framing.LengthPrefix
 
   @impl BB.RPC.Transport
   def connect(opts) do
+    case Keyword.fetch(opts, :socket) do
+      {:ok, socket} -> {:ok, %__MODULE__{socket: socket}}
+      :error -> dial(opts)
+    end
+  end
+
+  @impl BB.RPC.Transport
+  def activate(%__MODULE__{socket: socket}), do: :inet.setopts(socket, active: :once)
+
+  defp dial(opts) do
     host = opts |> Keyword.fetch!(:host) |> host()
     port = Keyword.fetch!(opts, :port)
     timeout = Keyword.get(opts, :timeout, @default_timeout)
 
-    case :gen_tcp.connect(host, port, @socket_opts, timeout) do
+    case :gen_tcp.connect(host, port, [active: :once] ++ @socket_opts, timeout) do
       {:ok, socket} -> {:ok, %__MODULE__{socket: socket}}
       {:error, _reason} = error -> error
     end

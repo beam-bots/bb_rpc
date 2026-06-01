@@ -35,6 +35,16 @@ defmodule BB.RPC.Transport do
   @doc "Open the transport. The caller becomes the owner of inbound messages."
   @callback connect(opts :: keyword()) :: {:ok, state()} | {:error, term()}
 
+  @doc """
+  Arm the transport to start delivering inbound messages.
+
+  Outbound transports (`connect/1` opened the socket) typically arm themselves;
+  an acceptor instead `connect/1`s an already-accepted socket without arming,
+  transfers ownership to the connection, then calls this once the connection is
+  the owner. For transports that deliver unconditionally this is a no-op.
+  """
+  @callback activate(state()) :: :ok | {:error, term()}
+
   @doc "Write raw bytes to the wire."
   @callback write(state(), iodata()) :: :ok | {:error, term()}
 

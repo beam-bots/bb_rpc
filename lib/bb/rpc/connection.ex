@@ -62,6 +62,15 @@ defmodule BB.RPC.Connection do
     )
   end
 
+  @doc """
+  Arm the transport to start receiving.
+
+  Used by `BB.RPC.Acceptor` after it transfers ownership of an accepted socket
+  to this connection. Outbound connections arm themselves on connect.
+  """
+  @spec activate(:gen_statem.server_ref()) :: :ok
+  def activate(conn), do: :gen_statem.cast(conn, :activate)
+
   @impl :gen_statem
   def callback_mode, do: :handle_event_function
 
@@ -90,6 +99,11 @@ defmodule BB.RPC.Connection do
   @impl :gen_statem
   def handle_event({:call, from}, :allocate_id, :connected, data) do
     {:keep_state, %{data | next_id: data.next_id + 1}, [{:reply, from, data.next_id}]}
+  end
+
+  def handle_event(:cast, :activate, :connected, data) do
+    data.transport_mod.activate(data.transport)
+    :keep_state_and_data
   end
 
   def handle_event(:info, {:bb_rpc_send, message}, :connected, data) do

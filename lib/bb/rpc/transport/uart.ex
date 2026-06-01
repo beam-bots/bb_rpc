@@ -37,6 +37,10 @@ if Code.ensure_loaded?(Circuits.UART) do
     @impl BB.RPC.Transport
     def framing, do: BB.RPC.Framing.Cobs
 
+    # The port is opened `active: true`, so it already delivers.
+    @impl BB.RPC.Transport
+    def activate(%__MODULE__{}), do: :ok
+
     @impl BB.RPC.Transport
     def connect(opts) do
       device = Keyword.fetch!(opts, :device)

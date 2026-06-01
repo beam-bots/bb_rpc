@@ -20,6 +20,9 @@ defmodule PairTransport do
   def framing, do: BB.RPC.Framing.LengthPrefix
 
   @impl BB.RPC.Transport
+  def activate(%__MODULE__{}), do: :ok
+
+  @impl BB.RPC.Transport
   def connect(opts) do
     link = Keyword.fetch!(opts, :link)
     side = Keyword.fetch!(opts, :side)
