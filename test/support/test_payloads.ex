@@ -45,4 +45,24 @@ defmodule TestPayloads do
     def type_name(_pose), do: "test.pose"
     def to_cbor(pose), do: BB.RPC.Payload.Schema.to_map(pose)
   end
+
+  defmodule Sample do
+    @moduledoc false
+    defstruct [:label, :score, :note]
+
+    use BB.Message,
+      schema: [
+        label: [type: :string, required: true],
+        score: [type: :float, required: true],
+        note: [type: :string]
+      ]
+
+    def type_name, do: "test.sample"
+    def from_cbor(map), do: BB.RPC.Payload.Schema.to_struct(map, __MODULE__)
+  end
+
+  defimpl BB.RPC.Payload, for: Sample do
+    def type_name(_sample), do: "test.sample"
+    def to_cbor(sample), do: BB.RPC.Payload.Schema.to_map(sample)
+  end
 end

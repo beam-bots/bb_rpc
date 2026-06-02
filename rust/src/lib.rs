@@ -1,6 +1,10 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![doc = "Beam Bots RPC client — `no_std` core that runs on std (Linux) and embedded (Embassy)."]
 
+// Codegen'd payload types with `String`/`Vec` fields need an allocator.
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
 pub mod client;
 pub mod codec;
 pub mod connection;

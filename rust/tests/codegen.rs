@@ -6,7 +6,7 @@
 //! `bb_rpc` produces for a `test.pose`, and round-trips.
 
 use bb_rpc::minicbor::{Decoder, Encoder};
-use bb_rpc::payloads::Pose;
+use bb_rpc::payloads::{Pose, Sample};
 use bb_rpc::typed::{Quaternion, Vec3};
 use bb_rpc::{decode_typed, encode_typed};
 
@@ -40,4 +40,43 @@ fn round_trips() {
     let mut buf = Vec::new();
     encode_typed(&mut Encoder::new(&mut buf), &pose).unwrap();
     assert_eq!(decode_typed::<Pose>(&mut Decoder::new(&buf)).unwrap(), pose);
+}
+
+// `Sample { label: String, score: f64, note: Option<String> }` — exercises
+// string and optional codegen against the Elixir golden bytes.
+
+#[test]
+fn decodes_sample_with_a_set_optional() {
+    let bytes = unhex(
+        "d9bb00826b746573742e73616d706c65a3656c6162656c63696d75646e6f7465637261776573636f7265fb3fd0000000000000",
+    );
+    let sample = decode_typed::<Sample>(&mut Decoder::new(&bytes)).unwrap();
+    assert_eq!(sample.label, "imu");
+    assert_eq!(sample.score, 0.25);
+    assert_eq!(sample.note, Some("raw".to_string()));
+}
+
+#[test]
+fn decodes_sample_with_a_nil_optional() {
+    let bytes = unhex(
+        "d9bb00826b746573742e73616d706c65a3656c6162656c63696d75646e6f7465f66573636f7265fb3fd0000000000000",
+    );
+    let sample = decode_typed::<Sample>(&mut Decoder::new(&bytes)).unwrap();
+    assert_eq!(sample.label, "imu");
+    assert_eq!(sample.note, None);
+}
+
+#[test]
+fn sample_round_trips() {
+    let sample = Sample {
+        label: "tcp".to_string(),
+        score: 1.5,
+        note: None,
+    };
+    let mut buf = Vec::new();
+    encode_typed(&mut Encoder::new(&mut buf), &sample).unwrap();
+    assert_eq!(
+        decode_typed::<Sample>(&mut Decoder::new(&buf)).unwrap(),
+        sample
+    );
 }

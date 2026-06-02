@@ -69,5 +69,26 @@
     ],
     "kind": "map",
     "type_name": "test.pose"
+  },
+  {
+    "fields": [
+      {
+        "name": "label",
+        "optional": false,
+        "type": "string"
+      },
+      {
+        "name": "score",
+        "optional": false,
+        "type": "f64"
+      },
+      {
+        "name": "note",
+        "optional": true,
+        "type": "string"
+      }
+    ],
+    "kind": "map",
+    "type_name": "test.sample"
   }
 ]
