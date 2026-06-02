@@ -72,41 +72,46 @@ defmodule BB.RPC.Codec do
   Returns `{:ok, message, rest}` with any trailing bytes, or `{:error, reason}`
   for malformed CBOR (`:parse_error`) or a well-formed array that is not a valid
   envelope (`:invalid_request`).
+
+  `registry` (a `BB.RPC.Payload.Registry`) decodes typed payloads in
+  `params`/`result`/`data` to their native structs; with the default empty
+  registry they decode to `BB.RPC.Typed.Value`.
   """
-  @spec decode(binary()) :: {:ok, message(), binary()} | {:error, :parse_error | :invalid_request}
-  def decode(binary) when is_binary(binary) do
+  @spec decode(binary(), BB.RPC.Payload.Registry.t()) ::
+          {:ok, message(), binary()} | {:error, :parse_error | :invalid_request}
+  def decode(binary, registry \\ %{}) when is_binary(binary) do
     case CBOR.decode(binary) do
       {:ok, array, rest} ->
-        with {:ok, message} <- from_array(array), do: {:ok, message, rest}
+        with {:ok, message} <- from_array(array, registry), do: {:ok, message, rest}
 
       {:error, _reason} ->
         {:error, :parse_error}
     end
   end
 
-  defp from_array([0, id, method, params]) when is_id(id) and is_binary(method) do
-    {:ok, {:call, id, method, Typed.from_cbor(params)}}
+  defp from_array([0, id, method, params], registry) when is_id(id) and is_binary(method) do
+    {:ok, {:call, id, method, Typed.from_cbor(params, registry)}}
   end
 
-  defp from_array([1, id, result]) when is_id(id) do
-    {:ok, {:ok, id, Typed.from_cbor(result)}}
+  defp from_array([1, id, result], registry) when is_id(id) do
+    {:ok, {:ok, id, Typed.from_cbor(result, registry)}}
   end
 
-  defp from_array([2, id, [code, message, data]]) when is_id(id) and is_integer(code) do
-    {:ok, {:error, id, {code, message, Typed.from_cbor(data)}}}
+  defp from_array([2, id, [code, message, data]], registry) when is_id(id) and is_integer(code) do
+    {:ok, {:error, id, {code, message, Typed.from_cbor(data, registry)}}}
   end
 
-  defp from_array([3, id, seq, result]) when is_id(id) and seq in 0..255 do
-    {:ok, {:partial, id, seq, Typed.from_cbor(result)}}
+  defp from_array([3, id, seq, result], registry) when is_id(id) and seq in 0..255 do
+    {:ok, {:partial, id, seq, Typed.from_cbor(result, registry)}}
   end
 
-  defp from_array([4, id]) when is_id(id) do
+  defp from_array([4, id], _registry) when is_id(id) do
     {:ok, {:cancel, id}}
   end
 
-  defp from_array([5, method, params]) when is_binary(method) do
-    {:ok, {:notification, method, Typed.from_cbor(params)}}
+  defp from_array([5, method, params], registry) when is_binary(method) do
+    {:ok, {:notification, method, Typed.from_cbor(params, registry)}}
   end
 
-  defp from_array(_other), do: {:error, :invalid_request}
+  defp from_array(_other, _registry), do: {:error, :invalid_request}
 end

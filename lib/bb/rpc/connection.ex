@@ -35,7 +35,9 @@ defmodule BB.RPC.Connection do
   Start a connection.
 
   Options: `:transport` — `{module, transport_opts}`; `:handlers` — list of
-  `BB.RPC.Call.Handler` modules to serve; `:name` — optional registered name.
+  `BB.RPC.Call.Handler` modules to serve; `:payloads` — extra
+  `BB.RPC.Payload` modules to decode received typed payloads (the `bb_rpc` core
+  types are always included); `:name` — optional registered name.
   """
   @spec start_link(keyword()) :: :gen_statem.start_ret()
   def start_link(opts) do
@@ -91,6 +93,7 @@ defmodule BB.RPC.Connection do
   def init(opts) do
     {transport_mod, transport_opts} = Keyword.fetch!(opts, :transport)
     handlers = Map.new(Keyword.get(opts, :handlers, []), &{&1.method(), &1})
+    payloads = BB.RPC.Payload.Registry.build(Keyword.get(opts, :payloads, []))
 
     case transport_mod.connect(transport_opts) do
       {:ok, transport} ->
@@ -102,7 +105,8 @@ defmodule BB.RPC.Connection do
            transport: transport,
            framing: transport_mod.framing(),
            buffer: <<>>,
-           handlers: handlers
+           handlers: handlers,
+           payloads: payloads
          }}
 
       {:error, reason} ->
@@ -140,7 +144,7 @@ defmodule BB.RPC.Connection do
   end
 
   defp dispatch(frame, data) do
-    case Codec.decode(frame) do
+    case Codec.decode(frame, data.payloads) do
       {:ok, message, _rest} -> route(message, data)
       {:error, _reason} -> :ok
     end

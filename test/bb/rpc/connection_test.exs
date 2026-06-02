@@ -34,6 +34,12 @@ defmodule BB.RPC.ConnectionTest do
       assert {:ok, %{"path" => [1, 2, 3]}} = Call.await(call)
     end
 
+    test "round-trips a typed payload (Vec3) to its native struct", %{client: client} do
+      {:ok, call} = Connection.call(client, "echo", [BB.Math.Vec3.new(1.0, 0.0, -0.5)])
+      assert {:ok, %BB.Math.Vec3{} = vec3} = Call.await(call)
+      assert BB.Math.Vec3.to_list(vec3) == [1.0, 0.0, -0.5]
+    end
+
     test "an unserved method is answered with -32601", %{client: client} do
       {:ok, call} = Connection.call(client, "nope", [])
       assert {:error, {-32_601, "method not found", nil}} = Call.await(call)

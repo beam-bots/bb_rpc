@@ -4,53 +4,40 @@
 
 defmodule BB.RPC.Typed do
   @moduledoc """
-  Typed-payload and atom CBOR tags — the extensibility layer.
+  Typed-payload and atom CBOR tags — the recursion engine for extensibility.
 
-  Two reserved CBOR tags carry richer-than-CBOR information through the
-  envelope:
+  Two reserved CBOR tags carry richer-than-CBOR information through the envelope:
 
-  - the **typed-payload tag** wraps `[type_name, value]`, where `type_name` is a
-    stable text string resolved through a registry. Registered fixed-shape math
-    types (`geometry.vec3`, …) encode as a packed little-endian `f64` byte
-    string; unregistered types pass their value through untouched and decode to
-    a generic `#{inspect(__MODULE__)}.Value`.
-  - the **atom tag** wraps an atom's name as a text string, so an Elixir atom
-    survives a round-trip losslessly. Other languages read it transparently as a
-    string and never emit it.
+  - the **typed-payload tag** wraps `[type_name, value]`. Any struct with a
+    `BB.RPC.Payload` implementation encodes as one (recursively, so a payload's
+    typed fields nest); decoding looks `type_name` up in a
+    `BB.RPC.Payload.Registry` and falls back to a generic `#{inspect(__MODULE__)}.Value`
+    for unknown names.
+  - the **atom tag** wraps an atom's name as text, so Elixir atoms survive a
+    round-trip. Other languages read it as a plain string and never emit it.
 
   Atom safety: decoding resolves names with `String.to_existing_atom/1`, falling
-  back to the plain string when no such atom exists. `String.to_atom/1` is never
-  called on wire data.
+  back to the plain string. `String.to_atom/1` is never called on wire data.
 
   > #### Provisional tag numbers {: .warning}
   >
-  > The concrete tag numbers below are placeholders in the CBOR First-Come
-  > First-Served range (≥ 32768) for this spike. Open Question 1 in the proposal
-  > settles the final values and whether they are IANA-registered.
+  > `0xBB00`/`0xBB01` are placeholders in the CBOR First-Come First-Served range
+  > (≥ 32768) for this spike; Open Question 1 settles the final values.
   """
 
   @typed_tag 0xBB00
   @atom_tag 0xBB01
 
-  @math_types %{
-    "geometry.vec3" => 3,
-    "geometry.quaternion" => 4,
-    "geometry.transform" => 16,
-    "geometry.covariance3" => 9,
-    "geometry.covariance6" => 36
-  }
-
   defmodule Value do
-    @moduledoc """
-    A typed payload: a `type` name plus its native `value`.
-
-    For a registered math type, `value` is a list of floats in the type's fixed
-    element order (quaternion is WXYZ, matrices are row-major). For any other
-    type, `value` is whatever the payload decoded to (typically a map).
-    """
+    @moduledoc "A typed payload whose `type` name has no registered decoder; round-trips as-is."
     defstruct [:type, :value]
 
     @type t :: %__MODULE__{type: String.t(), value: term()}
+  end
+
+  defimpl BB.RPC.Payload, for: Value do
+    def type_name(%{type: type}), do: type
+    def to_cbor(%{value: value}), do: value
   end
 
   @doc "The reserved tag number for typed payloads."
@@ -61,23 +48,14 @@ defmodule BB.RPC.Typed do
   @spec atom_tag() :: pos_integer()
   def atom_tag, do: @atom_tag
 
-  @doc "The registered fixed-shape math types and their element counts."
-  @spec math_types() :: %{String.t() => pos_integer()}
-  def math_types, do: @math_types
-
   @doc """
   Convert an Elixir term into a CBOR-encodable term.
 
-  Atoms become atom tags, `#{inspect(__MODULE__)}.Value` structs become typed
-  payloads, and lists and plain maps are walked recursively. Everything else —
-  numbers, strings, `CBOR.Tag` structs already produced by a caller — passes
-  through unchanged.
+  Atoms become atom tags; structs with a `BB.RPC.Payload` implementation become
+  typed payloads (their value walked recursively); lists and plain maps recurse;
+  everything else passes through.
   """
   @spec to_cbor(term()) :: term()
-  def to_cbor(%Value{type: type, value: value}) do
-    %CBOR.Tag{tag: @typed_tag, value: [type, encode_value(type, value)]}
-  end
-
   def to_cbor(%CBOR.Tag{} = tag), do: tag
 
   def to_cbor(atom) when is_atom(atom) and atom not in [nil, true, false] do
@@ -86,7 +64,18 @@ defmodule BB.RPC.Typed do
 
   def to_cbor(list) when is_list(list), do: Enum.map(list, &to_cbor/1)
 
-  def to_cbor(%_{} = struct), do: struct
+  def to_cbor(%_{} = struct) do
+    case BB.RPC.Payload.impl_for(struct) do
+      nil ->
+        struct
+
+      _impl ->
+        %CBOR.Tag{
+          tag: @typed_tag,
+          value: [BB.RPC.Payload.type_name(struct), to_cbor(BB.RPC.Payload.to_cbor(struct))]
+        }
+    end
+  end
 
   def to_cbor(map) when is_map(map) do
     Map.new(map, fn {key, value} -> {to_cbor(key), to_cbor(value)} end)
@@ -97,56 +86,41 @@ defmodule BB.RPC.Typed do
   @doc """
   Convert a CBOR-decoded term back into a native Elixir term.
 
-  The inverse of `to_cbor/1`: atom tags resolve to existing atoms (falling back
-  to the string), typed-payload tags become `#{inspect(__MODULE__)}.Value`
-  structs, byte strings unwrap to binaries, and unknown tags pass through as
-  `CBOR.Tag` structs.
+  `registry` (a `BB.RPC.Payload.Registry`) maps typed-payload names to decoders;
+  unknown names become a `#{inspect(__MODULE__)}.Value`. With the default empty
+  registry, typed payloads all decode to `Value` (atoms and built-ins still
+  resolve normally).
   """
-  @spec from_cbor(term()) :: term()
-  def from_cbor(%CBOR.Tag{tag: @atom_tag, value: name}) when is_binary(name) do
+  @spec from_cbor(term(), BB.RPC.Payload.Registry.t()) :: term()
+  def from_cbor(term, registry \\ %{})
+
+  def from_cbor(%CBOR.Tag{tag: @atom_tag, value: name}, _registry) when is_binary(name) do
     to_existing_atom(name)
   end
 
-  def from_cbor(%CBOR.Tag{tag: @typed_tag, value: [type, payload]}) when is_binary(type) do
-    %Value{type: type, value: decode_value(type, payload)}
-  end
+  def from_cbor(%CBOR.Tag{tag: @typed_tag, value: [type, payload]}, registry)
+      when is_binary(type) do
+    decoded = from_cbor(payload, registry)
 
-  def from_cbor(%CBOR.Tag{tag: :bytes, value: bytes}), do: bytes
-
-  def from_cbor(%CBOR.Tag{} = tag), do: tag
-
-  def from_cbor(list) when is_list(list), do: Enum.map(list, &from_cbor/1)
-
-  def from_cbor(map) when is_map(map) do
-    Map.new(map, fn {key, value} -> {from_cbor(key), from_cbor(value)} end)
-  end
-
-  def from_cbor(other), do: other
-
-  defp encode_value(type, values) do
-    case Map.fetch(@math_types, type) do
-      {:ok, count} -> pack_floats(values, count)
-      :error -> to_cbor(values)
+    case Map.get(registry, type) do
+      nil -> %Value{type: type, value: decoded}
+      decoder -> decoder.(decoded)
     end
   end
 
-  defp decode_value(type, %CBOR.Tag{tag: :bytes, value: bytes}) do
-    case Map.fetch(@math_types, type) do
-      {:ok, count} -> unpack_floats(bytes, count)
-      :error -> bytes
-    end
+  def from_cbor(%CBOR.Tag{tag: :bytes, value: bytes}, _registry), do: bytes
+
+  def from_cbor(%CBOR.Tag{} = tag, _registry), do: tag
+
+  def from_cbor(list, registry) when is_list(list) do
+    Enum.map(list, &from_cbor(&1, registry))
   end
 
-  defp decode_value(_type, payload), do: from_cbor(payload)
-
-  defp pack_floats(values, count) when is_list(values) and length(values) == count do
-    bytes = for value <- values, into: <<>>, do: <<value::little-float-64>>
-    %CBOR.Tag{tag: :bytes, value: bytes}
+  def from_cbor(map, registry) when is_map(map) do
+    Map.new(map, fn {key, value} -> {from_cbor(key, registry), from_cbor(value, registry)} end)
   end
 
-  defp unpack_floats(bytes, count) when byte_size(bytes) == count * 8 do
-    for <<value::little-float-64 <- bytes>>, do: value
-  end
+  def from_cbor(other, _registry), do: other
 
   defp to_existing_atom(name) do
     String.to_existing_atom(name)

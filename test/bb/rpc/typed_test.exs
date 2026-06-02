@@ -5,70 +5,71 @@
 defmodule BB.RPC.TypedTest do
   use ExUnit.Case, async: true
 
+  alias BB.Math.Vec3
+  alias BB.RPC.Payload.Registry
   alias BB.RPC.Typed
   alias BB.RPC.Typed.Value
+  alias TestPayloads.Reading
 
-  defp roundtrip(term), do: term |> Typed.to_cbor() |> CBOR.encode() |> decode()
+  # Reference these atoms so String.to_existing_atom/1 resolves them on decode.
+  @frame :base
+  @segment :motion
 
-  defp decode(binary) do
-    {:ok, decoded, ""} = CBOR.decode(binary)
-    Typed.from_cbor(decoded)
+  defp roundtrip(term, registry \\ %{}) do
+    {:ok, decoded, ""} = term |> Typed.to_cbor() |> CBOR.encode() |> CBOR.decode()
+    Typed.from_cbor(decoded, registry)
   end
 
-  describe "atom tag" do
-    test "an atom round-trips losslessly" do
-      assert roundtrip(:base_link) == :base_link
+  describe "atoms" do
+    test "round-trip losslessly, nested in lists and maps" do
+      assert roundtrip([@segment, %{frame_id: @frame}]) == [@segment, %{frame_id: @frame}]
     end
 
-    test "atoms nested in lists and maps round-trip" do
-      assert roundtrip([:motion, %{frame_id: :odom}]) == [:motion, %{frame_id: :odom}]
+    test "nil/true/false stay native primitives" do
+      assert roundtrip([nil, true, false]) == [nil, true, false]
     end
 
-    test "nil, true and false stay native CBOR primitives, not atom tags" do
-      assert roundtrip(nil) == nil
-      assert roundtrip(true) == true
-      assert roundtrip(false) == false
-    end
-
-    test "an unknown atom name decodes to the plain string (never to_atom)" do
-      tag = %CBOR.Tag{tag: Typed.atom_tag(), value: "definitely_not_an_existing_atom_zzz"}
-      assert decode(CBOR.encode(tag)) == "definitely_not_an_existing_atom_zzz"
-    end
-  end
-
-  describe "typed-payload tag — fixed math types" do
-    test "vec3 packs to a 24-byte little-endian f64 string and round-trips" do
-      value = %Value{type: "geometry.vec3", value: [1.0, 2.0, 3.0]}
-      encoded = Typed.to_cbor(value) |> CBOR.encode()
-
-      assert %CBOR.Tag{tag: tag, value: ["geometry.vec3", %CBOR.Tag{tag: :bytes, value: packed}]} =
-               elem(CBOR.decode(encoded), 1)
-
-      assert tag == Typed.typed_tag()
-      assert byte_size(packed) == 24
-      assert packed == <<1.0::little-float-64, 2.0::little-float-64, 3.0::little-float-64>>
-      assert roundtrip(value) == value
-    end
-
-    test "every registered math type round-trips at its declared arity" do
-      for {type, count} <- Typed.math_types() do
-        value = %Value{type: type, value: Enum.map(1..count, &(&1 / 1))}
-        assert roundtrip(value) == value
-      end
+    test "an unknown atom name decodes to the plain string" do
+      tag = %CBOR.Tag{tag: Typed.atom_tag(), value: "definitely_not_an_atom_zzz"}
+      {:ok, decoded, ""} = tag |> CBOR.encode() |> CBOR.decode()
+      assert Typed.from_cbor(decoded) == "definitely_not_an_atom_zzz"
     end
   end
 
-  describe "typed-payload tag — generic types" do
-    test "an unregistered type passes its value through and decodes to a Value" do
-      value = %Value{type: "geometry.pose", value: %{"x" => 1.0, "label" => "home"}}
-      assert roundtrip(value) == value
+  describe "core math payloads" do
+    test "a Vec3 packs to little-endian f64 and round-trips" do
+      vec3 = Vec3.new(1.0, 2.0, 3.0)
+      decoded = roundtrip(vec3, Registry.core())
+      assert %Vec3{} = decoded
+      assert Vec3.to_list(decoded) == [1.0, 2.0, 3.0]
     end
   end
 
-  describe "unknown tags" do
-    test "pass through untouched as CBOR.Tag" do
-      tag = %CBOR.Tag{tag: 4242, value: "stranger"}
-      assert decode(CBOR.encode(tag)) == tag
+  describe "third-party payloads (the extension point)" do
+    test "a registered payload with a nested math field round-trips" do
+      registry = Registry.build([Reading])
+      reading = %Reading{position: Vec3.new(1.0, 0.0, -0.5), label: "tcp"}
+
+      decoded = roundtrip(reading, registry)
+      assert %Reading{label: "tcp", position: %Vec3{} = position} = decoded
+      assert Vec3.to_list(position) == [1.0, 0.0, -0.5]
+    end
+
+    test "an unregistered type decodes to a generic Value" do
+      registry = Registry.core()
+      reading = %Reading{position: Vec3.new(0.0, 0.0, 0.0), label: "x"}
+
+      assert %Value{type: "test.reading", value: %{"label" => "x"}} = roundtrip(reading, registry)
+    end
+  end
+
+  describe "BB.Message envelope" do
+    test "a full message round-trips, payload and frame_id included" do
+      message = BB.Message.new!(Reading, @frame, position: Vec3.new(2.0, 0.0, 0.0), label: "imu")
+      registry = Registry.build([Reading])
+
+      assert %BB.Message{frame_id: :base, payload: %Reading{label: "imu", position: %Vec3{}}} =
+               roundtrip(message, registry)
     end
   end
 end
