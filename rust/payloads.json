@@ -1,0 +1,73 @@
+[
+  {
+    "count": 3,
+    "kind": "packed",
+    "type_name": "geometry.vec3"
+  },
+  {
+    "count": 4,
+    "kind": "packed",
+    "type_name": "geometry.quaternion"
+  },
+  {
+    "count": 16,
+    "kind": "packed",
+    "type_name": "geometry.transform"
+  },
+  {
+    "count": 9,
+    "kind": "packed",
+    "type_name": "geometry.covariance3"
+  },
+  {
+    "count": 36,
+    "kind": "packed",
+    "type_name": "geometry.covariance6"
+  },
+  {
+    "fields": [
+      {
+        "name": "monotonic_time",
+        "optional": false,
+        "type": "i64"
+      },
+      {
+        "name": "wall_time",
+        "optional": false,
+        "type": "i64"
+      },
+      {
+        "name": "frame_id",
+        "optional": false,
+        "type": "atom"
+      },
+      {
+        "name": "payload",
+        "optional": false,
+        "type": "payload"
+      }
+    ],
+    "kind": "map",
+    "type_name": "bb.message"
+  },
+  {
+    "fields": [
+      {
+        "name": "position",
+        "optional": false,
+        "type": {
+          "ref": "geometry.vec3"
+        }
+      },
+      {
+        "name": "orientation",
+        "optional": false,
+        "type": {
+          "ref": "geometry.quaternion"
+        }
+      }
+    ],
+    "kind": "map",
+    "type_name": "test.pose"
+  }
+]

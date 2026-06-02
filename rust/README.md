@@ -84,15 +84,29 @@ cargo build --no-default-features --target thumbv7em-none-eabihf   # no_std / em
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
+## Typed payloads & codegen
+
+`typed` is the runtime for the `0xBB00`/`0xBB01` tags: a `TypedPayload` trait,
+`encode_typed`/`decode_typed`/`decode_atom`, and the packed `f64` math types
+(`Vec3`/`Quaternion`/…), byte-compatible with Elixir.
+
+`build.rs` reads `payloads.json` — the manifest emitted by the Elixir
+`mix bb.rpc.manifest` (the source of truth) — and generates a struct +
+`TypedPayload` impl for each `map` payload type into the `payloads` module. So a
+payload defined once in Elixir decodes into a native Rust struct (see
+`tests/codegen.rs`, which decodes the Elixir golden bytes for `test.pose`).
+
 ## Scope (spike)
 
-Built: codec, framing (length-prefix + COBS/CRC32), the transport seam, and a
-`Client` with unary `call` + `cancel`, verified on host (incl. a real TCP
-round-trip) and compiled `no_std` for `thumbv7em-none-eabihf`.
+Built: codec, framing (length-prefix + COBS/CRC32), the transport seam, a
+`Client` (`call`/`open`/`next`/`cancel`), a `Server` and duplex `Connection`,
+the typed-payload runtime, and manifest-driven codegen — verified on host (incl.
+real TCP round-trips and Elixir interop) and compiled `no_std` for
+`thumbv7em-none-eabihf`.
 
-Not yet: streaming partials on the client (only terminal `ok`/`error` is
-surfaced today), the typed-payload/atom tags, `$.hello`, and a built Embassy
-firmware example (the wiring above is the integration point).
+Not yet: codegen for optional/string/list fields (only required scalar + math/ref
+fields today; others are skipped with a build warning), `$.hello`, and a built
+Embassy firmware example (the wiring above is the integration point).
 
 [`embedded-io-async`]: https://docs.rs/embedded-io-async
 [`embedded-io-adapters`]: https://docs.rs/embedded-io-adapters

@@ -8,6 +8,11 @@ pub mod framing;
 pub mod server;
 pub mod typed;
 
+pub mod payloads {
+    //! Codegen'd typed-payload structs (see build.rs + payloads.json).
+    include!(concat!(env!("OUT_DIR"), "/payloads.rs"));
+}
+
 pub use client::Client;
 pub use codec::{Message, encode};
 pub use connection::{Connection, Peer};
