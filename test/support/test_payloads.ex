@@ -24,4 +24,25 @@ defmodule TestPayloads do
     def type_name(_reading), do: "test.reading"
     def to_cbor(reading), do: BB.RPC.Payload.Schema.to_map(reading)
   end
+
+  defmodule Pose do
+    @moduledoc false
+    import BB.Message.Option
+
+    defstruct [:position, :orientation]
+
+    use BB.Message,
+      schema: [
+        position: [type: vec3_type(), required: true],
+        orientation: [type: quaternion_type(), required: true]
+      ]
+
+    def type_name, do: "test.pose"
+    def from_cbor(map), do: BB.RPC.Payload.Schema.to_struct(map, __MODULE__)
+  end
+
+  defimpl BB.RPC.Payload, for: Pose do
+    def type_name(_pose), do: "test.pose"
+    def to_cbor(pose), do: BB.RPC.Payload.Schema.to_map(pose)
+  end
 end
