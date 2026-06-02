@@ -6,12 +6,14 @@ pub mod codec;
 pub mod connection;
 pub mod framing;
 pub mod server;
+pub mod typed;
 
 pub use client::Client;
 pub use codec::{Message, encode};
 pub use connection::{Connection, Peer};
 pub use framing::{Cobs, Framing, LengthPrefix};
 pub use server::{Handler, Outcome, Server};
+pub use typed::{TypedPayload, decode_typed, encode_typed};
 
 // Re-exported so callers can encode params / decode results without pinning
 // their own minicbor version.

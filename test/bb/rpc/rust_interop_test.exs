@@ -92,6 +92,16 @@ defmodule BB.RPC.RustInteropTest do
     assert output =~ "subscription closed"
   end
 
+  test "the Rust client round-trips a typed Vec3 payload through Elixir" do
+    {:ok, acceptor} = Acceptor.start_link(handlers: [TestHandlers.Echo])
+    {:ok, port} = Acceptor.port(acceptor)
+
+    {output, status} = run_rust("tcp_typed", port)
+
+    assert status == 0, output
+    assert output =~ "vec3 = [1.0, 2.0, 3.0]"
+  end
+
   defp start_acceptor do
     {:ok, acceptor} = Acceptor.start_link(handlers: AcceptorHandlers.all())
     {:ok, port} = Acceptor.port(acceptor)
