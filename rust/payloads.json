@@ -108,5 +108,21 @@
     ],
     "kind": "map",
     "type_name": "test.scan"
+  },
+  {
+    "fields": [
+      {
+        "name": "kind",
+        "optional": false,
+        "type": "atom"
+      },
+      {
+        "name": "seq",
+        "optional": false,
+        "type": "i64"
+      }
+    ],
+    "kind": "map",
+    "type_name": "test.event"
   }
 ]

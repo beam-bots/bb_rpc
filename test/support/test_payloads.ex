@@ -84,4 +84,23 @@ defmodule TestPayloads do
     def type_name(_scan), do: "test.scan"
     def to_cbor(scan), do: BB.RPC.Payload.Schema.to_map(scan)
   end
+
+  defmodule Event do
+    @moduledoc false
+    defstruct [:kind, :seq]
+
+    use BB.Message,
+      schema: [
+        kind: [type: :atom, required: true],
+        seq: [type: :integer, required: true]
+      ]
+
+    def type_name, do: "test.event"
+    def from_cbor(map), do: BB.RPC.Payload.Schema.to_struct(map, __MODULE__)
+  end
+
+  defimpl BB.RPC.Payload, for: Event do
+    def type_name(_event), do: "test.event"
+    def to_cbor(event), do: BB.RPC.Payload.Schema.to_map(event)
+  end
 end

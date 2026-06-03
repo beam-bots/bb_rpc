@@ -5,9 +5,9 @@
 //! Generate `TypedPayload` structs from `payloads.json` (the Elixir-emitted
 //! manifest). Each `map` entry — except the runtime-provided `bb.message` —
 //! becomes a struct plus a `TypedPayload` impl over its CBOR field map. Types
-//! with a not-yet-supported field type (list / any / atom) are skipped with a
-//! warning, so the crate always builds. Types with `string` fields need an
-//! allocator, so they're gated behind the `alloc` feature.
+//! with a not-yet-supported field type (`any`) are skipped with a warning, so
+//! the crate always builds. Types with `string`, `atom`, or `list` fields need
+//! an allocator, so they're gated behind the `alloc` feature.
 
 use serde_json::Value;
 use std::{env, fs, path::Path};
@@ -39,6 +39,7 @@ enum Base {
     I64,
     Bool,
     Str,
+    Atom,
     Ref(String),
     List(Box<Base>),
 }
@@ -51,6 +52,7 @@ impl Base {
                 "i64" => Ok(Base::I64),
                 "bool" => Ok(Base::Bool),
                 "string" => Ok(Base::Str),
+                "atom" => Ok(Base::Atom),
                 other => Err(format!("unsupported field type {other:?}")),
             },
             Value::Object(o) if o.contains_key("ref") => {
@@ -68,14 +70,14 @@ impl Base {
             Base::F64 => "f64".into(),
             Base::I64 => "i64".into(),
             Base::Bool => "bool".into(),
-            Base::Str => "alloc::string::String".into(),
+            Base::Str | Base::Atom => "alloc::string::String".into(),
             Base::Ref(ty) => ty.clone(),
             Base::List(element) => format!("alloc::vec::Vec<{}>", element.rust_type()),
         }
     }
 
     fn needs_alloc(&self) -> bool {
-        matches!(self, Base::Str | Base::List(_))
+        matches!(self, Base::Str | Base::Atom | Base::List(_))
     }
 
     fn is_copy(&self) -> bool {
@@ -88,7 +90,7 @@ impl Base {
             Base::F64 => format!("e.f64(self.{name})?;"),
             Base::I64 => format!("e.i64(self.{name})?;"),
             Base::Bool => format!("e.bool(self.{name})?;"),
-            Base::Str => format!("e.str(&self.{name})?;"),
+            Base::Str | Base::Atom => format!("e.str(&self.{name})?;"),
             Base::Ref(_) => format!("crate::typed::encode_typed(e, &self.{name})?;"),
             Base::List(element) => {
                 let pat = if element.is_copy() { "&item" } else { "item" };
@@ -106,7 +108,7 @@ impl Base {
             Base::F64 => format!("e.f64({b})?;"),
             Base::I64 => format!("e.i64({b})?;"),
             Base::Bool => format!("e.bool({b})?;"),
-            Base::Str => format!("e.str({b})?;"),
+            Base::Str | Base::Atom => format!("e.str({b})?;"),
             Base::Ref(_) => format!("crate::typed::encode_typed(e, {b})?;"),
             Base::List(element) => {
                 let pat = if element.is_copy() { "&item" } else { "item" };
@@ -125,6 +127,7 @@ impl Base {
             Base::I64 => "d.i64()?".into(),
             Base::Bool => "d.bool()?".into(),
             Base::Str => "alloc::string::String::from(d.str()?)".into(),
+            Base::Atom => "alloc::string::String::from(crate::typed::read_atom(d)?)".into(),
             Base::Ref(ty) => format!("crate::typed::decode_typed::<{ty}>(d)?"),
             Base::List(element) => format!(
                 "{{ let len = d.array()?.ok_or(minicbor::decode::Error::message(\"expected a definite-length array\"))?; let mut items = alloc::vec::Vec::new(); for _ in 0..len {{ items.push({}); }} items }}",

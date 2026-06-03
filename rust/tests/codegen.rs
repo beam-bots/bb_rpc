@@ -6,7 +6,7 @@
 //! `bb_rpc` produces for a `test.pose`, and round-trips.
 
 use bb_rpc::minicbor::{Decoder, Encoder};
-use bb_rpc::payloads::{Pose, Sample, Scan};
+use bb_rpc::payloads::{Event, Pose, Sample, Scan};
 use bb_rpc::typed::{Quaternion, Vec3};
 use bb_rpc::{decode_typed, encode_typed};
 
@@ -102,4 +102,32 @@ fn scan_round_trips() {
     let mut buf = Vec::new();
     encode_typed(&mut Encoder::new(&mut buf), &scan).unwrap();
     assert_eq!(decode_typed::<Scan>(&mut Decoder::new(&buf)).unwrap(), scan);
+}
+
+// `Event { kind: String, seq: i64 }` — `kind` is an Elixir atom: it arrives
+// tagged (0xBB01) and reads as a plain string. Rust never emits the tag, so a
+// round-trip writes a plain string that `read_atom` accepts too.
+
+#[test]
+fn decodes_the_elixir_golden_event() {
+    // kind is the atom :started, carried as tag(0xBB01, "started").
+    let bytes =
+        unhex("d9bb00826a746573742e6576656e74a2646b696e64d9bb01677374617274656463736571182a");
+    let event = decode_typed::<Event>(&mut Decoder::new(&bytes)).unwrap();
+    assert_eq!(event.kind, "started");
+    assert_eq!(event.seq, 42);
+}
+
+#[test]
+fn event_round_trips() {
+    let event = Event {
+        kind: "stopped".to_string(),
+        seq: -1,
+    };
+    let mut buf = Vec::new();
+    encode_typed(&mut Encoder::new(&mut buf), &event).unwrap();
+    assert_eq!(
+        decode_typed::<Event>(&mut Decoder::new(&buf)).unwrap(),
+        event
+    );
 }

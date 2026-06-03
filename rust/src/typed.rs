@@ -67,6 +67,16 @@ pub fn decode_atom<'b>(d: &mut Decoder<'b>) -> Result<&'b str, decode::Error> {
     d.str()
 }
 
+/// Read an atom-valued field: an atom tag's string, or (from a non-Elixir peer
+/// that doesn't emit the tag) a plain string. Rust never emits the tag itself.
+pub fn read_atom<'b>(d: &mut Decoder<'b>) -> Result<&'b str, decode::Error> {
+    if matches!(d.datatype()?, minicbor::data::Type::Tag) {
+        decode_atom(d)
+    } else {
+        d.str()
+    }
+}
+
 fn expect_tag(d: &mut Decoder, tag: u64) -> Result<(), decode::Error> {
     if d.tag()?.as_u64() == tag {
         Ok(())
