@@ -90,5 +90,23 @@
     ],
     "kind": "map",
     "type_name": "test.sample"
+  },
+  {
+    "fields": [
+      {
+        "name": "ranges",
+        "optional": false,
+        "type": {
+          "list": "f64"
+        }
+      },
+      {
+        "name": "frame",
+        "optional": false,
+        "type": "string"
+      }
+    ],
+    "kind": "map",
+    "type_name": "test.scan"
   }
 ]

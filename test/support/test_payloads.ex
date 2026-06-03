@@ -65,4 +65,23 @@ defmodule TestPayloads do
     def type_name(_sample), do: "test.sample"
     def to_cbor(sample), do: BB.RPC.Payload.Schema.to_map(sample)
   end
+
+  defmodule Scan do
+    @moduledoc false
+    defstruct [:ranges, :frame]
+
+    use BB.Message,
+      schema: [
+        ranges: [type: {:list, :float}, required: true],
+        frame: [type: :string, required: true]
+      ]
+
+    def type_name, do: "test.scan"
+    def from_cbor(map), do: BB.RPC.Payload.Schema.to_struct(map, __MODULE__)
+  end
+
+  defimpl BB.RPC.Payload, for: Scan do
+    def type_name(_scan), do: "test.scan"
+    def to_cbor(scan), do: BB.RPC.Payload.Schema.to_map(scan)
+  end
 end

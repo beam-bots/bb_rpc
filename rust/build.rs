@@ -40,6 +40,7 @@ enum Base {
     Bool,
     Str,
     Ref(String),
+    List(Box<Base>),
 }
 
 impl Base {
@@ -55,6 +56,9 @@ impl Base {
             Value::Object(o) if o.contains_key("ref") => {
                 Ok(Base::Ref(ref_type(o["ref"].as_str().unwrap())))
             }
+            Value::Object(o) if o.contains_key("list") => {
+                Ok(Base::List(Box::new(Base::of(&o["list"])?)))
+            }
             other => Err(format!("unsupported field type {other}")),
         }
     }
@@ -66,11 +70,12 @@ impl Base {
             Base::Bool => "bool".into(),
             Base::Str => "alloc::string::String".into(),
             Base::Ref(ty) => ty.clone(),
+            Base::List(element) => format!("alloc::vec::Vec<{}>", element.rust_type()),
         }
     }
 
     fn needs_alloc(&self) -> bool {
-        matches!(self, Base::Str)
+        matches!(self, Base::Str | Base::List(_))
     }
 
     fn is_copy(&self) -> bool {
@@ -85,6 +90,13 @@ impl Base {
             Base::Bool => format!("e.bool(self.{name})?;"),
             Base::Str => format!("e.str(&self.{name})?;"),
             Base::Ref(_) => format!("crate::typed::encode_typed(e, &self.{name})?;"),
+            Base::List(element) => {
+                let pat = if element.is_copy() { "&item" } else { "item" };
+                format!(
+                    "e.array(self.{name}.len() as u64)?; for {pat} in &self.{name} {{ {} }}",
+                    element.encode_binding("item")
+                )
+            }
         }
     }
 
@@ -96,6 +108,13 @@ impl Base {
             Base::Bool => format!("e.bool({b})?;"),
             Base::Str => format!("e.str({b})?;"),
             Base::Ref(_) => format!("crate::typed::encode_typed(e, {b})?;"),
+            Base::List(element) => {
+                let pat = if element.is_copy() { "&item" } else { "item" };
+                format!(
+                    "e.array({b}.len() as u64)?; for {pat} in {b} {{ {} }}",
+                    element.encode_binding("item")
+                )
+            }
         }
     }
 
@@ -107,6 +126,10 @@ impl Base {
             Base::Bool => "d.bool()?".into(),
             Base::Str => "alloc::string::String::from(d.str()?)".into(),
             Base::Ref(ty) => format!("crate::typed::decode_typed::<{ty}>(d)?"),
+            Base::List(element) => format!(
+                "{{ let len = d.array()?.ok_or(minicbor::decode::Error::message(\"expected a definite-length array\"))?; let mut items = alloc::vec::Vec::new(); for _ in 0..len {{ items.push({}); }} items }}",
+                element.decode()
+            ),
         }
     }
 }

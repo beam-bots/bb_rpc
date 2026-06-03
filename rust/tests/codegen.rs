@@ -6,7 +6,7 @@
 //! `bb_rpc` produces for a `test.pose`, and round-trips.
 
 use bb_rpc::minicbor::{Decoder, Encoder};
-use bb_rpc::payloads::{Pose, Sample};
+use bb_rpc::payloads::{Pose, Sample, Scan};
 use bb_rpc::typed::{Quaternion, Vec3};
 use bb_rpc::{decode_typed, encode_typed};
 
@@ -79,4 +79,27 @@ fn sample_round_trips() {
         decode_typed::<Sample>(&mut Decoder::new(&buf)).unwrap(),
         sample
     );
+}
+
+// `Scan { ranges: Vec<f64>, frame: String }` — exercises list codegen.
+
+#[test]
+fn decodes_the_elixir_golden_scan() {
+    let bytes = unhex(
+        "d9bb008269746573742e7363616ea2656672616d65656c617365726672616e67657383fb3ff0000000000000fb4000000000000000fb4008000000000000",
+    );
+    let scan = decode_typed::<Scan>(&mut Decoder::new(&bytes)).unwrap();
+    assert_eq!(scan.ranges, vec![1.0, 2.0, 3.0]);
+    assert_eq!(scan.frame, "laser");
+}
+
+#[test]
+fn scan_round_trips() {
+    let scan = Scan {
+        ranges: vec![0.1, 0.2, 0.3, 0.4],
+        frame: "lidar".to_string(),
+    };
+    let mut buf = Vec::new();
+    encode_typed(&mut Encoder::new(&mut buf), &scan).unwrap();
+    assert_eq!(decode_typed::<Scan>(&mut Decoder::new(&buf)).unwrap(), scan);
 }
