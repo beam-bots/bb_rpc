@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 James Harton
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "bb-rpc-pico"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Embassy firmware example: bb_rpc client over RP2040 UART (COBS)."
+
+[dependencies]
+bb-rpc = { path = "..", default-features = false }
+
+embassy-executor = { version = "0.6", features = [
+    "arch-cortex-m",
+    "executor-thread",
+    "integrated-timers",
+    "task-arena-size-32768",
+] }
+embassy-rp = { version = "0.2", features = ["time-driver", "critical-section-impl"] }
+embassy-time = "0.3"
+
+cortex-m-rt = "0.7"
+panic-halt = "1"
+
+# bb_rpc is on embedded-io-async 0.7; embassy-rp 0.2 (newest for Rust 1.96) is on
+# 0.6. The `io_compat` adapter in main.rs bridges the two, so both are pulled in.
+embedded-io = "0.7"
+embedded-io-async = { version = "0.7", default-features = false }
+embedded-io-async-06 = { package = "embedded-io-async", version = "0.6", default-features = false }
+static_cell = "2"
+
+# Cortex-M0+ has no native atomic CAS; route it through critical-section
+# (embassy-rp's `critical-section-impl` provides the implementation).
+portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }
+
+[profile.release]
+opt-level = "s"
+lto = true

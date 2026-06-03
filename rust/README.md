@@ -16,7 +16,9 @@ underneath.
 - **std / Linux** — wrap a `tokio` socket (or serial port, or TLS stream) with
   [`embedded-io-adapters`].
 - **embedded / Embassy** — `embassy`'s UART, `embassy-net` TCP and
-  `embedded-tls` implement those traits natively.
+  `embedded-tls` implement those traits (modulo `embedded-io-async` version skew
+  — see `embassy-pico/` for a worked RP2040 example and the one-time shim it
+  needs on the pinned Rust 1.96 toolchain).
 
 CBOR is [`minicbor`] (no_std, no allocator needed for the envelope). CRC-32 is
 the standard ISO-HDLC variant, so framing is **byte-compatible with the Elixir
@@ -98,6 +100,7 @@ cargo test                                               # host: codec, framing,
 cargo build --example tcp_client                         # std example
 cargo build --no-default-features --target thumbv7em-none-eabihf   # no_std / embedded
 cargo clippy --all-targets --all-features -- -D warnings
+(cd embassy-pico && cargo build --release)                         # RP2040 firmware
 ```
 
 ## Typed payloads & codegen
@@ -135,11 +138,11 @@ Built: codec, framing (length-prefix + COBS/CRC32), the transport seam, a
 `Client` (`call`/`open`/`next`/`cancel`/`hello`), a `Server` and duplex
 `Connection`, the typed-payload runtime, the `$.hello` handshake, and
 manifest-driven codegen — verified on host (incl.
-real TCP round-trips and Elixir interop) and compiled `no_std` for
-`thumbv7em-none-eabihf` (with and without `alloc`).
+real TCP round-trips and Elixir interop), compiled `no_std` for
+`thumbv7em-none-eabihf` (with and without `alloc`), and built as RP2040 Embassy
+firmware (`embassy-pico/`, `thumbv6m-none-eabi`).
 
-Not yet: a built Embassy firmware example (the wiring above is the integration
-point).
+Not yet: `$.methods` introspection, and `Tls`/reconnection on the Elixir side.
 
 [`embedded-io-async`]: https://docs.rs/embedded-io-async
 [`embedded-io-adapters`]: https://docs.rs/embedded-io-adapters
