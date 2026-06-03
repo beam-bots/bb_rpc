@@ -96,6 +96,7 @@ defmodule BB.RPC.Payload.Manifest do
   defp wire_type(:float), do: "f64"
   defp wire_type(:integer), do: "i64"
   defp wire_type(:pos_integer), do: "i64"
+  defp wire_type(:non_neg_integer), do: "i64"
   defp wire_type(:string), do: "string"
   defp wire_type(:boolean), do: "bool"
   defp wire_type(:atom), do: "atom"
