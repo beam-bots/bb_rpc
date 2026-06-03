@@ -16,13 +16,15 @@ defmodule BB.RPC do
   - `BB.RPC.Transport` — byte-pipe behaviour with `Transport.Tcp` (length-prefix)
     and `Transport.Uart` (COBS+CRC, via the optional `circuits_uart` dependency).
   - `BB.RPC.Connection` — `:gen_statem` tying it together: symmetric peers,
-    per-call processes via `BB.RPC.Registry`, request dispatch and streaming.
+    per-call processes via `BB.RPC.Registry`, request dispatch and streaming. It
+    serves the reserved `$.hello` handshake and offers `hello/2` to run it.
   - `BB.RPC.Call` / `BB.RPC.Call.Handler` — the client call handle and the
     server-side method behaviour.
+  - `BB.RPC.Capabilities` — the `version`/`max_frame`/`tags` exchanged by
+    `$.hello`, with `negotiate/2` for the common ground.
 
-  The `Tls` transport, `$.hello`/`$.methods`, reconnection, and the
-  `BB.Bridge`/`BB.PubSub` integration described in the proposal are not yet part
-  of this spike.
+  The `Tls` transport, `$.methods` introspection, and reconnection described in
+  the proposal are not yet part of this spike.
 
   ## Round-trip
 

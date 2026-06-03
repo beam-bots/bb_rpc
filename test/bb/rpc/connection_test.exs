@@ -5,7 +5,7 @@
 defmodule BB.RPC.ConnectionTest do
   use ExUnit.Case, async: true
 
-  alias BB.RPC.{Call, Connection}
+  alias BB.RPC.{Call, Capabilities, Connection}
   alias TestHandlers.{Count, Echo, Subscribe}
 
   setup do
@@ -14,7 +14,9 @@ defmodule BB.RPC.ConnectionTest do
     {:ok, server} =
       Connection.start_link(
         transport: {PairTransport, link: link, side: :b},
-        handlers: [Echo, Count, Subscribe]
+        handlers: [Echo, Count, Subscribe],
+        payloads: [TestPayloads.Pose],
+        max_frame: 4096
       )
 
     {:ok, client} =
@@ -73,6 +75,22 @@ defmodule BB.RPC.ConnectionTest do
     test "the server can call the client, which serves nothing and -32601s", %{server: server} do
       {:ok, call} = Connection.call(server, "anything", [])
       assert {:error, {-32_601, "method not found", nil}} = Call.await(call)
+    end
+  end
+
+  describe "$.hello handshake" do
+    test "negotiates the lower frame cap and the shared tags", %{client: client} do
+      {:ok, negotiated} = Connection.hello(client)
+
+      assert negotiated.version == Capabilities.version()
+      assert negotiated.max_frame == 4096
+      assert "test.pose" not in negotiated.tags
+      assert "geometry.vec3" in negotiated.tags
+    end
+
+    test "either end can initiate; the client serves $.hello too", %{server: server} do
+      {:ok, call} = Connection.call(server, "$.hello", [Capabilities.to_map(Capabilities.local([], 1024))])
+      assert {:ok, %{"version" => 1, "tags" => _}} = Call.await(call)
     end
   end
 end

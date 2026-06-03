@@ -28,7 +28,8 @@ the standard ISO-HDLC variant, so framing is **byte-compatible with the Elixir
 |---|---|
 | `codec` | the six opcodes as CBOR arrays; `params`/`result`/`data` are opaque CBOR slices |
 | `framing` | `Framing` trait + `LengthPrefix` (TCP/TLS) and `Cobs` (UART, intrinsic CRC-32) |
-| `client` | `Client<IO, F, const N>` — `call` / `cancel`, fixed `N`-byte buffers, no alloc |
+| `client` | `Client<IO, F, const N>` — `call` / `cancel` / `hello`, fixed `N`-byte buffers, no alloc |
+| `hello` | `$.hello` capability negotiation: `Capabilities` (version, max_frame, borrowed `tags`) |
 
 ## Transports
 
@@ -75,6 +76,21 @@ match client.call("param.get", &params).await? {
 }
 ```
 
+## Capability negotiation
+
+On connect, either side may run the `$.hello` handshake to agree a frame-size
+cap and learn which typed payloads the peer can decode:
+
+```rust,ignore
+let peer = client.hello(bb_rpc::hello::PROTOCOL_VERSION, 8192, &["bb.message", "geometry.vec3"]).await?;
+let max_frame = peer.max_frame.min(8192);          // cap our sends
+if peer.tags.contains("geometry.vec3") { /* safe to send a Vec3 */ }
+```
+
+`Capabilities` borrows the peer's `tags` from the read buffer and scans them on
+demand, so it needs no allocator. The handshake is optional — a fixed
+point-to-point link whose ends are known at build time can skip it.
+
 ## Building
 
 ```sh
@@ -116,13 +132,14 @@ warning so the crate still compiles.
 ## Scope (spike)
 
 Built: codec, framing (length-prefix + COBS/CRC32), the transport seam, a
-`Client` (`call`/`open`/`next`/`cancel`), a `Server` and duplex `Connection`,
-the typed-payload runtime, and manifest-driven codegen — verified on host (incl.
+`Client` (`call`/`open`/`next`/`cancel`/`hello`), a `Server` and duplex
+`Connection`, the typed-payload runtime, the `$.hello` handshake, and
+manifest-driven codegen — verified on host (incl.
 real TCP round-trips and Elixir interop) and compiled `no_std` for
 `thumbv7em-none-eabihf` (with and without `alloc`).
 
-Not yet: `$.hello` capability negotiation, and a built Embassy firmware example
-(the wiring above is the integration point).
+Not yet: a built Embassy firmware example (the wiring above is the integration
+point).
 
 [`embedded-io-async`]: https://docs.rs/embedded-io-async
 [`embedded-io-adapters`]: https://docs.rs/embedded-io-adapters

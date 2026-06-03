@@ -21,15 +21,21 @@ defmodule BB.RPC.Connection do
   space via the two registry namespaces), so a peer that passes no `:handlers`
   is call-only and `-32601`s everything inbound.
 
+  The reserved `$.hello` method is always served — it answers with this end's
+  `BB.RPC.Capabilities`, regardless of `:handlers` — so either side can run the
+  handshake via `hello/2`.
+
   Frames to write arrive as `{:bb_rpc_send, message}` messages (from the call
   processes); the connection is the sole writer.
   """
 
   @behaviour :gen_statem
 
-  alias BB.RPC.{Call, Codec}
+  alias BB.RPC.{Call, Capabilities, Codec}
 
   @method_not_found -32_601
+  @hello_method "$.hello"
+  @default_max_frame 65_536
 
   @doc """
   Start a connection.
@@ -37,7 +43,9 @@ defmodule BB.RPC.Connection do
   Options: `:transport` — `{module, transport_opts}`; `:handlers` — list of
   `BB.RPC.Call.Handler` modules to serve; `:payloads` — extra
   `BB.RPC.Payload` modules to decode received typed payloads (the `bb_rpc` core
-  types are always included); `:name` — optional registered name.
+  types are always included); `:max_frame` — largest frame this end accepts,
+  advertised in the `$.hello` handshake (default #{@default_max_frame}); `:name` —
+  optional registered name.
   """
   @spec start_link(keyword()) :: :gen_statem.start_ret()
   def start_link(opts) do
@@ -62,6 +70,26 @@ defmodule BB.RPC.Connection do
       params: params,
       subscriber: Keyword.get(opts, :into, self())
     )
+  end
+
+  @doc """
+  Run the `$.hello` handshake: send our capabilities, return the negotiated set.
+
+  Blocks (it issues a `$.hello` call and awaits the peer's `ok`). Returns
+  `{:ok, %BB.RPC.Capabilities{}}` reduced to the common ground (see
+  `BB.RPC.Capabilities.negotiate/2`), or `{:error, reason}` if the peer never
+  answers. Optional — a fixed point-to-point link can skip it.
+  """
+  @spec hello(:gen_statem.server_ref(), keyword()) ::
+          {:ok, Capabilities.t()} | {:error, term()}
+  def hello(conn, opts \\ []) do
+    local = :gen_statem.call(conn, :capabilities)
+    {:ok, call} = call(conn, @hello_method, [Capabilities.to_map(local)])
+
+    case Call.await(call, Keyword.get(opts, :timeout, 5_000)) do
+      {:ok, remote} -> {:ok, Capabilities.negotiate(local, Capabilities.from_map(remote))}
+      other -> other
+    end
   end
 
   @doc """
@@ -94,6 +122,8 @@ defmodule BB.RPC.Connection do
     {transport_mod, transport_opts} = Keyword.fetch!(opts, :transport)
     handlers = Map.new(Keyword.get(opts, :handlers, []), &{&1.method(), &1})
     payloads = BB.RPC.Payload.Registry.build(Keyword.get(opts, :payloads, []))
+    max_frame = Keyword.get(opts, :max_frame, @default_max_frame)
+    capabilities = Capabilities.local(Map.keys(payloads), max_frame)
 
     case transport_mod.connect(transport_opts) do
       {:ok, transport} ->
@@ -106,7 +136,8 @@ defmodule BB.RPC.Connection do
            framing: transport_mod.framing(),
            buffer: <<>>,
            handlers: handlers,
-           payloads: payloads
+           payloads: payloads,
+           capabilities: capabilities
          }}
 
       {:error, reason} ->
@@ -115,6 +146,10 @@ defmodule BB.RPC.Connection do
   end
 
   @impl :gen_statem
+  def handle_event({:call, from}, :capabilities, :connected, data) do
+    {:keep_state_and_data, {:reply, from, data.capabilities}}
+  end
+
   def handle_event(:cast, :activate, :connected, data) do
     data.transport_mod.activate(data.transport)
     :keep_state_and_data
@@ -148,6 +183,10 @@ defmodule BB.RPC.Connection do
       {:ok, message, _rest} -> route(message, data)
       {:error, _reason} -> :ok
     end
+  end
+
+  defp route({:call, id, @hello_method, _params}, data) do
+    send(self(), {:bb_rpc_send, {:ok, id, Capabilities.to_map(data.capabilities)}})
   end
 
   defp route({:call, id, method, params}, data) do

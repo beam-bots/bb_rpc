@@ -58,6 +58,31 @@ where
         Message::decode(&self.rx[..len]).map_err(Error::Decode)
     }
 
+    /// Run the `$.hello` handshake: send our capabilities, return the peer's.
+    ///
+    /// `tags` is the type-names this end can decode. The reply borrows this
+    /// client's read buffer. Negotiate by taking `min(max_frame, peer.max_frame)`
+    /// and `peer.tags.contains(name)` for each payload you intend to send.
+    pub async fn hello<'r>(
+        &'r mut self,
+        version: u32,
+        max_frame: u32,
+        tags: &[&str],
+    ) -> Result<crate::hello::Capabilities<'r>, Error<IO::Error>> {
+        let mut scratch = [0u8; N];
+        let params = crate::hello::encode_params(version, max_frame, tags, &mut scratch)
+            .map_err(|_| Error::FrameTooLarge)?;
+        self.begin("$.hello", params).await?;
+
+        let len = self.recv(false).await?;
+        match Message::decode(&self.rx[..len]).map_err(Error::Decode)? {
+            Message::Ok { result, .. } => {
+                crate::hello::Capabilities::decode(result).map_err(Error::Decode)
+            }
+            _ => Err(Error::UnexpectedMessage),
+        }
+    }
+
     /// Start a (possibly streaming) call without waiting. Follow with
     /// [`next`](Self::next) to read each `partial` and the terminal.
     pub async fn open(&mut self, method: &str, params: &[u8]) -> Result<(), Error<IO::Error>> {
@@ -180,6 +205,46 @@ mod tests {
             }
             other => panic!("expected ok, got {other:?}"),
         }
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn hello_handshake_returns_peer_capabilities() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let id = match Message::decode(&read_frame(&mut sock).await).unwrap() {
+                Message::Call { id, method, params } => {
+                    assert_eq!(method, "$.hello");
+                    let mut d = minicbor::Decoder::new(params);
+                    assert_eq!(d.array().unwrap(), Some(1));
+                    let caller =
+                        crate::hello::Capabilities::decode(&params[d.position()..]).unwrap();
+                    assert_eq!(caller.max_frame, 8192);
+                    assert!(caller.tags.contains("bb.message"));
+                    id
+                }
+                other => panic!("expected call, got {other:?}"),
+            };
+
+            let mut buf = [0u8; 64];
+            let result =
+                crate::hello::encode_map(1, 4096, &["bb.message", "geometry.vec3"], &mut buf)
+                    .unwrap();
+            write_message(&mut sock, &Message::Ok { id, result }).await;
+        });
+
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let io = embedded_io_adapters::tokio_1::FromTokio::new(stream);
+        let mut client = Client::<_, LengthPrefix>::new(io);
+
+        let peer = client.hello(1, 8192, &["bb.message"]).await.unwrap();
+        assert_eq!(peer.version, 1);
+        assert_eq!(peer.max_frame, 4096);
+        assert!(peer.tags.contains("geometry.vec3"));
+        assert!(!peer.tags.contains("test.pose"));
         server.await.unwrap();
     }
 

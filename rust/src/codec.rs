@@ -156,12 +156,12 @@ pub fn encode<T: minicbor::Encode<()>>(value: T, out: &mut [u8]) -> Result<&[u8]
     Ok(&out[..n])
 }
 
-struct SliceWriter<'a> {
-    buf: &'a mut [u8],
-    pos: usize,
+pub(crate) struct SliceWriter<'a> {
+    pub(crate) buf: &'a mut [u8],
+    pub(crate) pos: usize,
 }
 
-struct EndOfSlice;
+pub(crate) struct EndOfSlice;
 
 impl Write for SliceWriter<'_> {
     type Error = EndOfSlice;
