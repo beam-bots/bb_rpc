@@ -94,7 +94,17 @@ cargo clippy --all-targets --all-features -- -D warnings
 `mix bb.rpc.manifest` (the source of truth) — and generates a struct +
 `TypedPayload` impl for each `map` payload type into the `payloads` module. So a
 payload defined once in Elixir decodes into a native Rust struct (see
-`tests/codegen.rs`, which decodes the Elixir golden bytes for `test.pose`).
+`tests/codegen.rs`, which decodes the Elixir golden bytes for `test.pose` and
+`test.sample`).
+
+Codegen'd field types: scalars (`f64`/`i64`/`bool`), `ref`s to the math types or
+other generated structs, `string` (`String`), and any of these `optional`
+(`Option<T>`). A struct with a `string` (or, later, `list`) field needs an
+allocator, so it's emitted behind `#[cfg(feature = "alloc")]`: it's present in
+`std` and `no_std + alloc` builds and cfg'd out otherwise, so the no-alloc build
+always compiles. On a no-`alloc` target (e.g. a stock Embassy app) such a payload
+needs a global allocator — `embedded-alloc`, or a bump/arena allocator reset per
+decoded frame.
 
 ## Scope (spike)
 
@@ -102,11 +112,11 @@ Built: codec, framing (length-prefix + COBS/CRC32), the transport seam, a
 `Client` (`call`/`open`/`next`/`cancel`), a `Server` and duplex `Connection`,
 the typed-payload runtime, and manifest-driven codegen — verified on host (incl.
 real TCP round-trips and Elixir interop) and compiled `no_std` for
-`thumbv7em-none-eabihf`.
+`thumbv7em-none-eabihf` (with and without `alloc`).
 
-Not yet: codegen for optional/string/list fields (only required scalar + math/ref
-fields today; others are skipped with a build warning), `$.hello`, and a built
-Embassy firmware example (the wiring above is the integration point).
+Not yet: codegen for `list` / `any` / `atom` fields (skipped with a build
+warning), `$.hello`, and a built Embassy firmware example (the wiring above is
+the integration point).
 
 [`embedded-io-async`]: https://docs.rs/embedded-io-async
 [`embedded-io-adapters`]: https://docs.rs/embedded-io-adapters
