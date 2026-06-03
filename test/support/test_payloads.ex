@@ -7,11 +7,13 @@ defmodule TestPayloads do
 
   defmodule Reading do
     @moduledoc false
+    import BB.Message.Option
+
     defstruct [:position, :label]
 
     use BB.Message,
       schema: [
-        position: [type: :any, required: true],
+        position: [type: vec3_type(), required: true],
         label: [type: :string, required: true]
       ]
 
@@ -102,5 +104,53 @@ defmodule TestPayloads do
   defimpl BB.RPC.Payload, for: Event do
     def type_name(_event), do: "test.event"
     def to_cbor(event), do: BB.RPC.Payload.Schema.to_map(event)
+  end
+
+  defmodule Limit do
+    @moduledoc false
+    defstruct [:lower, :upper]
+
+    use BB.Message,
+      schema: [
+        lower: [type: :float, required: true],
+        upper: [type: :float, required: true]
+      ]
+
+    def type_name, do: "test.limit"
+    def from_cbor(map), do: BB.RPC.Payload.Schema.to_struct(map, __MODULE__)
+  end
+
+  defimpl BB.RPC.Payload, for: Limit do
+    def type_name(_limit), do: "test.limit"
+    def to_cbor(limit), do: BB.RPC.Payload.Schema.to_map(limit)
+  end
+
+  defmodule Health do
+    @moduledoc false
+    defstruct [:state, :temperature, :limit]
+
+    use BB.Message,
+      schema: [
+        state: [type: {:in, [:ok, :degraded, :critical]}, required: true],
+        temperature: [type: {:or, [:float, nil]}, required: true],
+        limit: [type: {:struct, TestPayloads.Limit}, required: true]
+      ]
+
+    def type_name, do: "test.health"
+    def from_cbor(map), do: BB.RPC.Payload.Schema.to_struct(map, __MODULE__)
+  end
+
+  defimpl BB.RPC.Payload, for: Health do
+    def type_name(_health), do: "test.health"
+    def to_cbor(health), do: BB.RPC.Payload.Schema.to_map(health)
+  end
+
+  defmodule Untyped do
+    @moduledoc "Has an :any field; only reachable by the manifest's rejection test."
+    defstruct [:blob]
+
+    use BB.Message, schema: [blob: [type: :any, required: true]]
+
+    def type_name, do: "test.untyped"
   end
 end

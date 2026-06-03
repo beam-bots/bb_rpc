@@ -6,7 +6,7 @@
 //! `bb_rpc` produces for a `test.pose`, and round-trips.
 
 use bb_rpc::minicbor::{Decoder, Encoder};
-use bb_rpc::payloads::{Event, Pose, Sample, Scan};
+use bb_rpc::payloads::{Event, Health, HealthState, Limit, Pose, Sample, Scan};
 use bb_rpc::typed::{Quaternion, Vec3};
 use bb_rpc::{decode_typed, encode_typed};
 
@@ -129,5 +129,54 @@ fn event_round_trips() {
     assert_eq!(
         decode_typed::<Event>(&mut Decoder::new(&buf)).unwrap(),
         event
+    );
+}
+
+// `Health { state: HealthState, temperature: Option<f64>, limit: Limit }` —
+// exercises an `{:in, atoms}` enum, an `{:or, [X, nil]}` optional, and a
+// `{:struct, M}` nested-payload ref in one go.
+
+#[test]
+fn decodes_the_elixir_golden_health() {
+    let bytes = unhex(
+        "d9bb00826b746573742e6865616c7468a3656c696d6974d9bb00826a746573742e6c696d6974a2656c6f776572fbbff0000000000000657570706572fb3ff0000000000000657374617465d9bb016864656772616465646b74656d7065726174757265fb4042400000000000",
+    );
+    let health = decode_typed::<Health>(&mut Decoder::new(&bytes)).unwrap();
+    assert_eq!(health.state, HealthState::Degraded);
+    assert_eq!(health.temperature, Some(36.5));
+    assert_eq!(
+        health.limit,
+        Limit {
+            lower: -1.0,
+            upper: 1.0
+        }
+    );
+}
+
+#[test]
+fn decodes_the_elixir_golden_health_with_a_nil_optional() {
+    let bytes = unhex(
+        "d9bb00826b746573742e6865616c7468a3656c696d6974d9bb00826a746573742e6c696d6974a2656c6f776572fbbff0000000000000657570706572fb3ff0000000000000657374617465d9bb01626f6b6b74656d7065726174757265f6",
+    );
+    let health = decode_typed::<Health>(&mut Decoder::new(&bytes)).unwrap();
+    assert_eq!(health.state, HealthState::Ok);
+    assert_eq!(health.temperature, None);
+}
+
+#[test]
+fn health_round_trips() {
+    let health = Health {
+        state: HealthState::Critical,
+        temperature: None,
+        limit: Limit {
+            lower: 0.0,
+            upper: 42.0,
+        },
+    };
+    let mut buf = Vec::new();
+    encode_typed(&mut Encoder::new(&mut buf), &health).unwrap();
+    assert_eq!(
+        decode_typed::<Health>(&mut Decoder::new(&buf)).unwrap(),
+        health
     );
 }

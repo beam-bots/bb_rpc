@@ -4,10 +4,11 @@
 
 //! Generate `TypedPayload` structs from `payloads.json` (the Elixir-emitted
 //! manifest). Each `map` entry — except the runtime-provided `bb.message` —
-//! becomes a struct plus a `TypedPayload` impl over its CBOR field map. Types
-//! with a not-yet-supported field type (`any`) are skipped with a warning, so
-//! the crate always builds. Types with `string`, `atom`, or `list` fields need
-//! an allocator, so they're gated behind the `alloc` feature.
+//! becomes a struct plus a `TypedPayload` impl over its CBOR field map. A
+//! closed-set `enum` field generates a sibling Rust enum. Types with an
+//! unmodelled field type are skipped with a warning, so the crate always builds.
+//! Types with `string`, `atom`, or `list` fields need an allocator, so they're
+//! gated behind the `alloc` feature.
 
 use serde_json::Value;
 use std::{env, fs, path::Path};
@@ -40,12 +41,14 @@ enum Base {
     Bool,
     Str,
     Atom,
+    Enum(String, Vec<String>),
     Ref(String),
     List(Box<Base>),
 }
 
 impl Base {
-    fn of(ty: &Value) -> Result<Base, String> {
+    /// `ctx` names an anonymous enum after its `{Struct}{Field}` position.
+    fn parse(ty: &Value, ctx: &str) -> Result<Base, String> {
         match ty {
             Value::String(s) => match s.as_str() {
                 "f64" => Ok(Base::F64),
@@ -59,7 +62,16 @@ impl Base {
                 Ok(Base::Ref(ref_type(o["ref"].as_str().unwrap())))
             }
             Value::Object(o) if o.contains_key("list") => {
-                Ok(Base::List(Box::new(Base::of(&o["list"])?)))
+                Ok(Base::List(Box::new(Base::parse(&o["list"], ctx)?)))
+            }
+            Value::Object(o) if o.contains_key("enum") => {
+                let variants = o["enum"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_string())
+                    .collect();
+                Ok(Base::Enum(ctx.to_string(), variants))
             }
             other => Err(format!("unsupported field type {other}")),
         }
@@ -71,6 +83,7 @@ impl Base {
             Base::I64 => "i64".into(),
             Base::Bool => "bool".into(),
             Base::Str | Base::Atom => "alloc::string::String".into(),
+            Base::Enum(ident, _) => ident.clone(),
             Base::Ref(ty) => ty.clone(),
             Base::List(element) => format!("alloc::vec::Vec<{}>", element.rust_type()),
         }
@@ -81,7 +94,16 @@ impl Base {
     }
 
     fn is_copy(&self) -> bool {
-        matches!(self, Base::F64 | Base::I64 | Base::Bool)
+        matches!(self, Base::F64 | Base::I64 | Base::Bool | Base::Enum(_, _))
+    }
+
+    /// Emit the definition for any anonymous enum reachable from this type.
+    fn collect_enums(&self, out: &mut Vec<String>) {
+        match self {
+            Base::Enum(ident, variants) => out.push(enum_def(ident, variants)),
+            Base::List(element) => element.collect_enums(out),
+            _ => {}
+        }
     }
 
     /// Encode the field directly (required case): `self.{name}`.
@@ -91,6 +113,7 @@ impl Base {
             Base::I64 => format!("e.i64(self.{name})?;"),
             Base::Bool => format!("e.bool(self.{name})?;"),
             Base::Str | Base::Atom => format!("e.str(&self.{name})?;"),
+            Base::Enum(_, _) => format!("e.str(self.{name}.as_str())?;"),
             Base::Ref(_) => format!("crate::typed::encode_typed(e, &self.{name})?;"),
             Base::List(element) => {
                 let pat = if element.is_copy() { "&item" } else { "item" };
@@ -109,6 +132,7 @@ impl Base {
             Base::I64 => format!("e.i64({b})?;"),
             Base::Bool => format!("e.bool({b})?;"),
             Base::Str | Base::Atom => format!("e.str({b})?;"),
+            Base::Enum(_, _) => format!("e.str({b}.as_str())?;"),
             Base::Ref(_) => format!("crate::typed::encode_typed(e, {b})?;"),
             Base::List(element) => {
                 let pat = if element.is_copy() { "&item" } else { "item" };
@@ -128,6 +152,7 @@ impl Base {
             Base::Bool => "d.bool()?".into(),
             Base::Str => "alloc::string::String::from(d.str()?)".into(),
             Base::Atom => "alloc::string::String::from(crate::typed::read_atom(d)?)".into(),
+            Base::Enum(ident, _) => format!("{ident}::from_wire(crate::typed::read_atom(d)?)?"),
             Base::Ref(ty) => format!("crate::typed::decode_typed::<{ty}>(d)?"),
             Base::List(element) => format!(
                 "{{ let len = d.array()?.ok_or(minicbor::decode::Error::message(\"expected a definite-length array\"))?; let mut items = alloc::vec::Vec::new(); for _ in 0..len {{ items.push({}); }} items }}",
@@ -143,6 +168,7 @@ fn gen_type(ty: &Value) -> Result<String, String> {
     let fields = ty["fields"].as_array().unwrap();
 
     let mut needs_alloc = false;
+    let mut enum_defs = Vec::new();
     let (mut defs, mut encodes, mut decls, mut arms, mut builds) = (
         String::new(),
         String::new(),
@@ -154,8 +180,9 @@ fn gen_type(ty: &Value) -> Result<String, String> {
     for field in fields {
         let name = field["name"].as_str().unwrap();
         let optional = field["optional"].as_bool().unwrap_or(false);
-        let base = Base::of(&field["type"])?;
+        let base = Base::parse(&field["type"], &format!("{ident}{}", pascal(name)))?;
         needs_alloc |= base.needs_alloc();
+        base.collect_enums(&mut enum_defs);
 
         let inner = base.rust_type();
 
@@ -203,8 +230,10 @@ fn gen_type(ty: &Value) -> Result<String, String> {
         ""
     };
 
+    let enums: String = enum_defs.iter().map(|def| format!("{cfg}{def}")).collect();
+
     Ok(format!(
-        "{cfg}#[derive(Debug, Clone, PartialEq)]\n\
+        "{enums}{cfg}#[derive(Debug, Clone, PartialEq)]\n\
          pub struct {ident} {{\n{defs}}}\n\n\
          {cfg}impl crate::typed::TypedPayload for {ident} {{\n\
          \x20   const TYPE_NAME: &'static str = {type_name:?};\n\n\
@@ -226,6 +255,33 @@ fn gen_type(ty: &Value) -> Result<String, String> {
     ))
 }
 
+fn enum_def(ident: &str, variants: &[String]) -> String {
+    let decls: String = variants
+        .iter()
+        .map(|v| format!("    {},\n", pascal(v)))
+        .collect();
+    let as_arms: String = variants
+        .iter()
+        .map(|v| format!("            Self::{} => {v:?},\n", pascal(v)))
+        .collect();
+    let from_arms: String = variants
+        .iter()
+        .map(|v| format!("            {v:?} => Ok(Self::{}),\n", pascal(v)))
+        .collect();
+
+    format!(
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n\
+         pub enum {ident} {{\n{decls}}}\n\n\
+         impl {ident} {{\n\
+         \x20   fn as_str(&self) -> &'static str {{\n\
+         \x20       match self {{\n{as_arms}        }}\n    }}\n\n\
+         \x20   fn from_wire(s: &str) -> Result<Self, minicbor::decode::Error> {{\n\
+         \x20       match s {{\n{from_arms}\
+         \x20           _ => Err(minicbor::decode::Error::message(\"unknown enum variant\")),\n\
+         \x20       }}\n    }}\n}}\n\n"
+    )
+}
+
 fn ref_type(type_name: &str) -> String {
     match type_name {
         "geometry.vec3" => "crate::typed::Vec3".into(),
@@ -238,11 +294,11 @@ fn ref_type(type_name: &str) -> String {
 }
 
 fn type_ident(type_name: &str) -> String {
-    type_name
-        .rsplit('.')
-        .next()
-        .unwrap()
-        .split('_')
+    pascal(type_name.rsplit('.').next().unwrap())
+}
+
+fn pascal(s: &str) -> String {
+    s.split('_')
         .map(|part| {
             let mut chars = part.chars();
             match chars.next() {

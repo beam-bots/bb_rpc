@@ -15,10 +15,13 @@ defmodule BB.RPC.Payload.Manifest do
     and `optional`.
   - the `bb.message` envelope (a `map` whose `payload` field is any typed value).
 
-  Field types are `"f64"`/`"i64"`/`"string"`/`"bool"`/`"atom"`/`"any"`,
-  `%{"list" => type}`, or `%{"ref" => type_name}` for a nested typed value (the
-  math fields resolve via their `{:custom, BB.Message.Option, :validate_*, _}`
-  schema terms).
+  Field types are `"f64"`/`"i64"`/`"string"`/`"bool"`/`"atom"`,
+  `%{"list" => type}`, `%{"enum" => [name]}` for a closed set of atoms, or
+  `%{"ref" => type_name}` for a nested typed value (math fields resolve via their
+  `{:custom, BB.Message.Option, :validate_*, _}` term; `{:struct, M}` fields via
+  `M.type_name/0`). `{:or, [X, nil]}` collapses to an optional `X`.
+
+  `:any` has no wire representation and is rejected — declare a concrete type.
   """
 
   @math [
@@ -64,15 +67,31 @@ defmodule BB.RPC.Payload.Manifest do
 
   defp fields(module) do
     Enum.map(module.schema().schema, fn {name, opts} ->
+      {type, nilable} = optional_type(opts[:type])
+
       %{
         "name" => Atom.to_string(name),
-        "type" => wire_type(opts[:type]),
-        "optional" => not Keyword.get(opts, :required, false)
+        "type" => wire_type(type),
+        "optional" => nilable or not Keyword.get(opts, :required, false)
       }
     end)
   end
 
   defp field(name, type), do: %{"name" => name, "type" => type, "optional" => false}
+
+  # `{:or, [X, nil]}` is an optional `X`; any other union stays a union.
+  defp optional_type({:or, alternatives}) do
+    case Enum.split_with(alternatives, &nil_alternative?/1) do
+      {[_ | _], [type]} -> {type, true}
+      _ -> {{:or, alternatives}, false}
+    end
+  end
+
+  defp optional_type(type), do: {type, false}
+
+  defp nil_alternative?(nil), do: true
+  defp nil_alternative?({:literal, nil}), do: true
+  defp nil_alternative?(_), do: false
 
   defp wire_type(:float), do: "f64"
   defp wire_type(:integer), do: "i64"
@@ -80,10 +99,38 @@ defmodule BB.RPC.Payload.Manifest do
   defp wire_type(:string), do: "string"
   defp wire_type(:boolean), do: "bool"
   defp wire_type(:atom), do: "atom"
-  defp wire_type(:any), do: "any"
   defp wire_type({:list, inner}), do: %{"list" => wire_type(inner)}
   defp wire_type({:custom, BB.Message.Option, validator, _}), do: %{"ref" => math_ref(validator)}
+
+  defp wire_type({:in, values}) do
+    if Enum.all?(values, &enum_value?/1) do
+      %{"enum" => Enum.map(values, &Atom.to_string/1)}
+    else
+      %{"unknown" => inspect({:in, values})}
+    end
+  end
+
+  defp wire_type({:struct, module}) do
+    Code.ensure_loaded?(module)
+
+    if function_exported?(module, :type_name, 0) do
+      %{"ref" => module.type_name()}
+    else
+      raise ArgumentError,
+            "bb_rpc: a {:struct, #{inspect(module)}} field references a module that is not a " <>
+              "registered payload (it exports no type_name/0)."
+    end
+  end
+
+  defp wire_type(:any) do
+    raise ArgumentError,
+          "bb_rpc: an :any field has no wire representation. Declare a concrete type or a " <>
+            "typed-payload ref so peers in other languages can decode it."
+  end
+
   defp wire_type(other), do: %{"unknown" => inspect(other)}
+
+  defp enum_value?(value), do: is_atom(value) and value not in [nil, true, false]
 
   defp math_ref(:validate_vec3), do: "geometry.vec3"
   defp math_ref(:validate_quaternion), do: "geometry.quaternion"

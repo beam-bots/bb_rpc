@@ -6,9 +6,10 @@ defmodule BB.RPC.Payload.ManifestTest do
   use ExUnit.Case, async: true
 
   alias BB.RPC.Payload.Manifest
-  alias TestPayloads.{Pose, Reading}
+  alias TestPayloads.{Health, Limit, Pose, Reading, Untyped}
 
   defp entry(manifest, type_name), do: Enum.find(manifest, &(&1["type_name"] == type_name))
+  defp field(fields, name), do: Enum.find(fields, &(&1["name"] == name))
 
   test "always includes the core math types as packed entries" do
     manifest = Manifest.build()
@@ -38,13 +39,25 @@ defmodule BB.RPC.Payload.ManifestTest do
            ] = pose["fields"]
   end
 
-  test "maps scalar and :any field types" do
+  test "maps scalar and math-ref field types" do
     fields = entry(Manifest.build([Reading]), "test.reading")["fields"]
 
-    assert %{"name" => "position", "type" => "any"} =
-             Enum.find(fields, &(&1["name"] == "position"))
+    assert %{"type" => %{"ref" => "geometry.vec3"}} = field(fields, "position")
+    assert %{"type" => "string"} = field(fields, "label")
+  end
 
-    assert %{"name" => "label", "type" => "string"} = Enum.find(fields, &(&1["name"] == "label"))
+  test "rejects :any fields" do
+    assert_raise ArgumentError, ~r/:any/, fn -> Manifest.build([Untyped]) end
+  end
+
+  test "collapses {:or, [X, nil]} to an optional X, and maps enums and struct refs" do
+    fields = entry(Manifest.build([Limit, Health]), "test.health")["fields"]
+
+    assert %{"type" => %{"enum" => ["ok", "degraded", "critical"]}, "optional" => false} =
+             field(fields, "state")
+
+    assert %{"type" => "f64", "optional" => true} = field(fields, "temperature")
+    assert %{"type" => %{"ref" => "test.limit"}, "optional" => false} = field(fields, "limit")
   end
 
   test "to_json/1 emits valid JSON that round-trips to the manifest" do

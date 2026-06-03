@@ -124,5 +124,50 @@
     ],
     "kind": "map",
     "type_name": "test.event"
+  },
+  {
+    "fields": [
+      {
+        "name": "lower",
+        "optional": false,
+        "type": "f64"
+      },
+      {
+        "name": "upper",
+        "optional": false,
+        "type": "f64"
+      }
+    ],
+    "kind": "map",
+    "type_name": "test.limit"
+  },
+  {
+    "fields": [
+      {
+        "name": "state",
+        "optional": false,
+        "type": {
+          "enum": [
+            "ok",
+            "degraded",
+            "critical"
+          ]
+        }
+      },
+      {
+        "name": "temperature",
+        "optional": true,
+        "type": "f64"
+      },
+      {
+        "name": "limit",
+        "optional": false,
+        "type": {
+          "ref": "test.limit"
+        }
+      }
+    ],
+    "kind": "map",
+    "type_name": "test.health"
   }
 ]
