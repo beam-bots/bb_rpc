@@ -12,7 +12,7 @@ description = "Embassy firmware example: bb_rpc client over RP2040 UART (COBS)."
 [dependencies]
 bb-rpc = { path = "..", default-features = false }
 
-embassy-executor = { version = "0.6", features = [
+embassy-executor = { version = "0.10", features = [
     "arch-cortex-m",
     "executor-thread",
     "integrated-timers",
